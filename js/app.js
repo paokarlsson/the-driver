@@ -300,9 +300,33 @@ infoName.addEventListener('change', () => {
   infoNameHint.textContent = 'Noted.';
 });
 infoName.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); infoName.blur(); } });
+// Start over: she forgets the driver, the drives and everything she said.
+// The phone's mount calibration and the raw recordings stay.
+const resetBtn = document.getElementById('reset-btn');
+let resetArmed = null;
+function disarmReset() { clearTimeout(resetArmed); resetArmed = null; resetBtn.textContent = 'Start over'; }
+resetBtn.addEventListener('click', () => {
+  if (run) return;
+  if (!resetArmed) {
+    resetBtn.textContent = 'She will forget everything. Tap again.';
+    resetArmed = setTimeout(disarmReset, 4000);
+    return;
+  }
+  disarmReset();
+  [KEY_TRIPS, KEY_NAME, KEY_NAME_ASKED, KEY_NAME_NEW, KEY_DRIVES, KEY_MEMORY].forEach(k => localStorage.removeItem(k));
+  voice.recent = [];
+  voice.usedIds = [];
+  infoName.value = '';
+  infoNameHint.textContent = '';
+  resetBtn.textContent = 'Forgotten. Who are you again?';
+  setTimeout(() => { if (!resetArmed) resetBtn.textContent = 'Start over'; }, 2500);
+});
+
 infoBtn.addEventListener('click', () => {
   infoName.value = load(KEY_NAME, '') || '';
   infoNameHint.textContent = '';
+  disarmReset();
+  resetBtn.hidden = !!run;
   infoDlg.showModal();
 });
 infoDlg.addEventListener('click', (e) => { if (e.target === infoDlg) infoDlg.close(); });

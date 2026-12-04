@@ -33,6 +33,11 @@ jobs:
         run: |
           mkdir _site
           cp -r index.html css js _site/
+          # Version every file, so a phone never mixes a new page with old scripts from its cache
+          V=${GITHUB_SHA::8}
+          sed -i -E "s#(href=\"css/[a-z]+\.css)\"#\1?v=$V\"#; s#(src=\"js/[a-z]+\.js)\"#\1?v=$V\"#" _site/index.html
+          sed -i -E "s#(from '\./[a-z]+\.js)'#\1?v=$V'#g" _site/js/*.js
+          grep -q "app.js?v=$V" _site/index.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
