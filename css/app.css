@@ -144,6 +144,29 @@ main {
 
 @keyframes spin { to { transform: rotate(360deg); } }
 
+/* G-force dot: drifts inside the dial with braking, acceleration and cornering */
+.gdot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border-radius: 50%;
+  background: var(--gold-hi);
+  box-shadow: 0 0 10px 2px rgb(243 217 153 / 0.7);
+  pointer-events: none;
+  opacity: 0;
+  transition: transform 0.12s linear, opacity 0.6s;
+}
+.dial.running .gdot { opacity: 0.9; }
+.dial.running .label { transform: translateY(-1.6rem); transition: transform 0.6s; }
+.label { transition: transform 0.6s; }
+
+/* A short gold flash on the bezel when something worth judging happens */
+.dial.flash .bezel line { animation: flash 0.9s ease-out; }
+@keyframes flash { 0% { stroke: #fff6dd; } 100% { } }
+
 .status {
   height: 4.4rem;
   margin: 0;
