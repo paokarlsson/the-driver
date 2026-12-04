@@ -20,6 +20,7 @@ const KEY_AXES = 'thedriver.axes';
 const KEY_TRIPS = 'thedriver.trips';
 const KEY_NAME = 'thedriver.name';
 const KEY_DRIVES = 'thedriver.drives';   // real drives (≥ 1 km): unlocks her backstory
+const KEY_MEMORY = 'thedriver.memory';   // some of what she said on earlier drives, for her foggy memory
 const KEY_NAME_ASKED = 'thedriver.nameAsked';
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* full or blocked */ } };
@@ -47,7 +48,7 @@ let busy = false;
 let said = null;  // {text, until}
 const voice = new Voice({
   url: voiceUrl(),
-  onLine: ({ text }) => { said = { text, until: Date.now() + Math.max(5000, text.length * 90) }; if (!run) setStatus(lastTook || '', text); },
+  onLine: ({ text, kind }) => { said = { text, until: Date.now() + Math.max(5000, text.length * 90) }; if (!run) setStatus(lastTook || '', text); remember(text, kind); },
 });
 let lastTook = null;
 const EVENT_KINDS = ['hardBrake', 'hardAccel', 'hardCorner', 'speeding'];
@@ -137,7 +138,22 @@ function scheduleJab() {
 
 const tripsBefore = () => Number(load(KEY_DRIVES, 0)) || 0;
 /** Sent with every live line. */
-const who = () => ({ driverName: load(KEY_NAME, null) || undefined, tripsBefore: tripsBefore() });
+const who = () => ({ driverName: load(KEY_NAME, null) || undefined, tripsBefore: tripsBefore(), earlierDriveLine: fromAnEarlierDrive() });
+
+/** Keeps her last 40 spoken lines, marked with the drive they were said on. */
+function remember(text, kind) {
+  if (voice.tripSeed === undefined || kind === 'askName' || kind === 'noName') return;
+  save(KEY_MEMORY, [...load(KEY_MEMORY, []), { trip: voice.tripSeed, kind, text }].slice(-40));
+}
+
+/** Something she said on an earlier drive (often the last verdict), or nothing. */
+function fromAnEarlierDrive() {
+  const past = load(KEY_MEMORY, []).filter(m => m && m.trip !== voice.tripSeed && typeof m.text === 'string');
+  if (!past.length || Math.random() < 0.5) return undefined;
+  const verdicts = past.filter(m => m.kind === 'verdict');
+  const pool = verdicts.length && Math.random() < 0.5 ? verdicts.slice(-1) : past;
+  return pool[Math.floor(Math.random() * pool.length)].text;
+}
 
 /** Greets the driver; if they would not give a name, she remarks on it first. */
 async function greet() {
@@ -178,6 +194,7 @@ async function start() {
 
   skipNext = false;
   voice.tripsBefore = tripsBefore();
+  voice.tripSeed = Math.floor(Math.random() * 1e6);
   greet();
   [...EVENT_KINDS, 'calmer', 'wilder', 'jab'].forEach(k => voice.prefetch(k));
   scheduleJab();

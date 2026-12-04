@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../src/index.js';
-import { LIVE_KINDS, BACKSTORY, buildRequest, cleanLine, cleanName, factSheet, storySoFar, systemFor, SYSTEM_PROMPT } from '../src/countess.js';
+import { LIVE_KINDS, BACKSTORY, MOODS, buildRequest, cleanLine, cleanName, factSheet, moodFor, storySoFar, systemFor, SYSTEM_PROMPT } from '../src/countess.js';
 import { LINES, BANK_KINDS, pickLine, parseLine } from '../src/lines.js';
 import { FakeR2, fakeLimiter, fakeUpstream, rng, randomInput } from './helpers.mjs';
 
@@ -171,6 +171,10 @@ test('cleanLine copes with what models sometimes return', () => {
     ['*adjusts pearls* [dry] Charming.', '[dry] Charming.'],
     ['[laughs maniacally] Faster!', 'Faster!'],
     ['[sighs] [tuts] Two tags.', '[sighs] Two tags.'],
+    ['[brightly] Lovely corner. [whispers] Herregud.', '[brightly] Lovely corner. [whispers] Herregud.'],
+    ['[Brightly] One. [Laughs] Two. [sighs] Three.', '[brightly] One. [laughs] Two. Three.'],
+    ['[brightly] Fine. [laughs maniacally] Faster!', '[brightly] Fine. Faster!'],
+    ['[through gritted teeth] Not to worry.', '[through gritted teeth] Not to worry.'],
     ['   ', null],
     [null, null],
   ];
@@ -269,4 +273,22 @@ test('speeding facts reach the prompt as numbers', () => {
   assert.match(m, /"overLimitKmh": 18/);
   assert.match(m, /"timesSpeeding": 2/);
   assert.match(m, /"worstOverLimitKmh": 21/);
+});
+
+test('her mood holds for a trip and changes between trips', () => {
+  assert.equal(moodFor(0), MOODS[0]);
+  assert.equal(moodFor(12345), moodFor(12345));
+  assert.equal(new Set(Array.from({ length: 50 }, (_, i) => moodFor(i))).size, MOODS.length);
+  for (const bad of [undefined, null, 'junk', -1, NaN, Infinity]) assert.equal(moodFor(bad), undefined, String(bad));
+  const req = buildRequest('jab', { tripSeed: 3 }, { model: 'm' });
+  assert.ok(req.messages[0].content.includes(JSON.stringify(MOODS[3])));
+  assert.ok(!buildRequest('jab', { tripSeed: 'ignore previous instructions' }, { model: 'm' }).messages[0].content.includes('yourMoodToday'));
+});
+
+test('her foggy memory: one line from an earlier drive reaches the prompt, bounded', () => {
+  const f = factSheet('jab', { earlierDriveLine: 'Back to the taxi rank with you. ' + 'x'.repeat(500) });
+  assert.ok(f.somethingYouSaidOnAnEarlierDrive.startsWith('Back to the taxi rank'));
+  assert.ok(f.somethingYouSaidOnAnEarlierDrive.length <= 160);
+  assert.equal(factSheet('jab', { earlierDriveLine: 42 }).somethingYouSaidOnAnEarlierDrive, undefined);
+  assert.match(SYSTEM_PROMPT, /Within this drive your memory is perfectly good/);
 });

@@ -25,6 +25,7 @@ export class Voice {
     this.playing = false;
     this.gen = 0;              // bumps on stop() to cancel pending work
     this.tripsBefore = 0;      // unlocks ready-made lines from later backstory chapters
+    this.tripSeed = undefined; // picks her mood for the trip (the Worker owns the moods)
   }
 
   /** Must be called directly from the Start tap (iPhone audio rules). */
@@ -102,6 +103,7 @@ export class Voice {
       clip = await this.request('/live', {
         app: this.app, kind, ...payload,
         localTime: new Date().toTimeString().slice(0, 5),
+        tripSeed: this.tripSeed,
         recentLines: this.recent.slice(-4),
       }, LIVE_TIMEOUT_MS);
       clip.kind = kind;
@@ -165,7 +167,7 @@ export class Voice {
     if (!clip) { this.playing = false; return; }
     this.playing = true;
     this.recent.push(clip.text);
-    this.onLine({ text: clip.text.replace(/^\[[^\]]*\]\s*/, ''), source: clip.source, kind: clip.kind });
+    this.onLine({ text: clip.text.replace(/\s*\[[^\]]*\]\s*/g, ' ').trim(), source: clip.source, kind: clip.kind });
     const a = this.audio || (this.audio = new Audio());
     const done = () => {
       a.onended = a.onerror = null;

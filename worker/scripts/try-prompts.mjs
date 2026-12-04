@@ -45,6 +45,7 @@ function situation(kind) {
     driverName: pick(['Pär', 'Anna', 'Mikael', 'Sara', undefined]),
     localTime: `${String(Math.floor(Math.random() * 24)).padStart(2, '0')}:${String(Math.floor(Math.random() * 60)).padStart(2, '0')}`,
     tripsBefore: Math.floor(Math.random() * 15),
+    tripSeed: Math.floor(Math.random() * 1e6),
   };
 }
 

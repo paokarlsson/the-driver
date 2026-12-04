@@ -2,7 +2,7 @@
 
 *as judged by the Countess*
 
-A slim web app that captures your driving style with nothing but your phone's GPS and motion sensors, while a disdainful Swedish countess with an English boarding-school accent comments on it from the back seat. No OBD dongle, no install, nothing to sign up for. She is never satisfied.
+A slim web app that captures your driving style with nothing but your phone's GPS and motion sensors, while a Swedish countess with an English boarding-school accent comments on it from the back seat. No OBD dongle, no install, nothing to sign up for. She is trying very hard to be nice. It is not going well.
 
 - **App:** static files on GitHub Pages (`index.html`, `css/`, `js/`).
 - **Worker:** a small Cloudflare Worker (`worker/`). It does two jobs:

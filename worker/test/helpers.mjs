@@ -71,6 +71,8 @@ export function randomInput(r, kind) {
     },
     localTime: `${Math.floor(r() * 24)}:${String(Math.floor(r() * 60)).padStart(2, '0')}`,
     tripsBefore: Math.floor(r() * 20),
+    tripSeed: r() < 0.8 ? Math.floor(r() * 1e6) : r() < 0.5 ? 'junk' : -3,
+    earlierDriveLine: r() < 0.3 ? 'Back to the taxi rank with you. ' + 'x'.repeat(Math.floor(r() * 300)) : r() < 0.1 ? 42 : undefined,
     recentLines: r() < 0.5 ? ['[sighs] Ah. You again.'] : [],
     driverName: ['Pär', 'Anna-Karin', 'Björn Ek', undefined][Math.floor(r() * 4)],
   };
