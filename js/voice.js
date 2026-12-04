@@ -6,15 +6,27 @@
 
 const LIVE_TIMEOUT_MS = 9000;
 const BANK_TIMEOUT_MS = 6000;
+// If a clip neither ends nor fails (the phone paused it for a call, another
+// app's sound or a new Bluetooth speaker), she is given up on once it has
+// stood still past its length plus a margin. Otherwise she would count as
+// talking for the rest of the drive.
+const CLIP_MARGIN_MS = 3000;
+const CLIP_MAX_MS = 90000;
+const errText = e => (e?.name === 'AbortError' ? 'timeout' : e?.message || String(e));
 // A short silent MP3, played on the Start tap so iPhone allows audio later.
 const SILENCE = 'data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjYwLjE2LjEwMAAAAAAAAAAAAAAA//NwwAAAAAAAAAAAAEluZm8AAAAPAAAABgAAAykAWlpaWlpaWlpaWlpaWlpaWnt7e3t7e3t7e3t7e3t7e3t7nJycnJycnJycnJycnJycnL29vb29vb29vb29vb29vb293t7e3t7e3t7e3t7e3t7e3t7/////////////////////AAAAAExhdmM2MC4zMQAAAAAAAAAAAAAAACQCowAAAAAAAAMpso+sIAAAAAAAAAAAAAAAAAD/80DEAAAAA0gAAAAATEFNRTMuMTAwVVVVVVVVVVVVVUxBTUUzLjEwMFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVf/zQsRbAAADSAAAAABVVVVVVVVVVVVVVVVVVVVVVVVVVUxBTUUzLjEwMFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVf/zQMSkAAADSAAAAABVVVVVVVVVVVVVVVVVVVVVVVVVTEFNRTMuMTAwVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV//NCxKMAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVTEFNRTMuMTAwVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV//NAxKQAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVX/80LEowAAA0gAAAAAVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=';
 
 export class Voice {
-  /** url = the Worker's address; onLine({text, source, kind}) is told what is said. */
-  constructor({ url, app = 'the-driver', onLine = () => {} } = {}) {
+  /**
+   * url = the Worker's address; onLine({text, source, kind}) is told what is said.
+   * onLog({what, kind, ...}) gets every decision for the drive's journal:
+   * requests that failed, lines that were skipped and how each clip ended.
+   */
+  constructor({ url, app = 'the-driver', onLine = () => {}, onLog = () => {} } = {}) {
     this.url = (url || '').replace(/\/$/, '');
     this.app = app;
     this.onLine = onLine;
+    this.onLog = onLog;
     this.enabled = !!this.url;
     this.audio = null;
     this.ready = {};           // kind → {blobUrl, text, id}
@@ -23,9 +35,14 @@ export class Voice {
     this.recent = [];          // recent texts, so Claude does not repeat itself
     this.queue = [];
     this.playing = false;
+    this.current = null;       // {clip, finish} while a clip is playing
     this.gen = 0;              // bumps on stop() to cancel pending work
     this.tripsBefore = 0;      // unlocks ready-made lines from later backstory chapters
     this.tripSeed = undefined; // picks her mood for the trip (the Worker owns the moods)
+  }
+
+  log(what, data = {}) {
+    try { this.onLog({ what, ...data }); } catch { /* the journal must never stop her */ }
   }
 
   /** Must be called directly from the Start tap (iPhone audio rules). */
@@ -36,8 +53,10 @@ export class Voice {
       this.audio.preload = 'auto';
       this.audio.setAttribute('playsinline', '');
     }
+    if (this.current) this.interrupt();
     this.audio.src = SILENCE;
-    this.audio.play().catch(() => {});
+    // AbortError only means her first line started before the silence had played
+    this.audio.play().catch(e => { if (e?.name !== 'AbortError') this.log('unlock failed', { error: e?.name || String(e) }); });
     try {
       this.ctx = this.ctx || new (window.AudioContext || window.webkitAudioContext)();
       this.ctx.resume();
@@ -74,7 +93,7 @@ export class Voice {
     const gen = this.gen;
     this.fetching[kind] = this.request('/bank', { app: this.app, kind, exclude: this.usedIds.slice(-30), tripsBefore: this.tripsBefore }, BANK_TIMEOUT_MS)
       .then(clip => { if (gen === this.gen) this.ready[kind] = { ...clip, kind }; else URL.revokeObjectURL(clip.blobUrl); })
-      .catch(() => {})
+      .catch(e => this.log('prefetch failed', { kind, error: errText(e) }))
       .finally(() => { delete this.fetching[kind]; });
     return this.fetching[kind];
   }
@@ -82,10 +101,11 @@ export class Voice {
   /** React to a driving event at once with a ready-made line. */
   async react(kind) {
     if (!this.enabled) return;
-    if (this.playing || this.queue.length) return; // she does not talk over herself
+    // She does not talk over herself
+    if (this.playing || this.queue.length) { this.log('skipped', { kind, why: 'talking' }); return; }
     let clip = this.take(kind);
     if (!clip) { await this.prefetch(kind); clip = this.take(kind); }
-    if (clip) this.enqueue(clip);
+    if (clip) this.enqueue(clip); else this.log('skipped', { kind, why: 'no clip' });
     this.prefetch(kind);
   }
 
@@ -95,8 +115,9 @@ export class Voice {
    */
   async live(kind, payload = {}, { priority = false, before = null } = {}) {
     if (!this.enabled) return;
-    if (!priority && (this.playing || this.queue.length)) return;
+    if (!priority && (this.playing || this.queue.length)) { this.log('skipped', { kind, why: 'talking' }); return; }
     const gen = this.gen;
+    const t0 = Date.now();
     const pre = before ? before() : null;   // e.g. the phone ringing while the line is written
     let clip = null;
     try {
@@ -107,12 +128,15 @@ export class Voice {
         recentLines: this.recent.slice(-4),
       }, LIVE_TIMEOUT_MS);
       clip.kind = kind;
-    } catch {
+      this.log('live', { kind, ms: Math.round(Date.now() - t0) });
+    } catch (e) {
+      this.log('live failed', { kind, error: errText(e), ms: Math.round(Date.now() - t0) });
       clip = this.take(kind);
       if (!clip) { await this.prefetch(kind); clip = this.take(kind); }
     }
     await pre;
-    if (!clip || gen !== this.gen) return;
+    if (!clip) { this.log('skipped', { kind, why: 'no clip' }); return; }
+    if (gen !== this.gen) { URL.revokeObjectURL(clip.blobUrl); this.log('skipped', { kind, why: 'drive ended' }); return; }
     if (priority) this.interrupt();
     this.enqueue(clip);
   }
@@ -122,7 +146,7 @@ export class Voice {
     if (!this.enabled) return false;
     let clip = this.take(kind);
     if (!clip) { await this.prefetch(kind); clip = this.take(kind); }
-    if (!clip) return false;
+    if (!clip) { this.log('skipped', { kind, why: 'no clip' }); return false; }
     this.interrupt();
     return new Promise(resolve => {
       const t = setTimeout(() => resolve(true), maxMs);
@@ -168,23 +192,55 @@ export class Voice {
     this.playing = true;
     this.recent.push(clip.text);
     this.onLine({ text: clip.text.replace(/\s*\[[^\]]*\]\s*/g, ' ').trim(), source: clip.source, kind: clip.kind });
+    this.log('say', { kind: clip.kind, source: clip.source, text: clip.text });
     const a = this.audio || (this.audio = new Audio());
-    const done = () => {
-      a.onended = a.onerror = null;
+    let timer = null;
+    // Runs once per clip, however it ends. A late answer from an older clip
+    // (its play() failing after the next one has started) is ignored.
+    const finish = (end, advance = true) => {
+      if (this.current?.clip !== clip) return;
+      this.current = null;
+      clearTimeout(timer);
+      a.onended = a.onerror = a.onpause = a.onloadedmetadata = null;
+      this.log('said', { kind: clip.kind, end, s: Math.round((a.currentTime || 0) * 10) / 10 });
       URL.revokeObjectURL(clip.blobUrl);
       clip.done?.();
-      this.next();
+      if (advance) this.next();
     };
-    a.onended = done;
-    a.onerror = done;
+    let heardTo = 0;
+    const giveUpAfter = ms => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        // Still moving forward (the clip was longer than its header said): let her finish
+        if (!a.paused && a.currentTime > heardTo) { heardTo = a.currentTime; giveUpAfter(CLIP_MARGIN_MS); return; }
+        try { a.pause(); } catch { /* nothing to pause */ }
+        finish('gave up');
+      }, ms);
+    };
+    this.current = { clip, finish };
+    a.onended = () => finish('ended');
+    a.onerror = () => finish('error');
+    a.onpause = () => { if (!a.ended) this.log('paused', { kind: clip.kind, s: Math.round((a.currentTime || 0) * 10) / 10 }); };
+    a.onloadedmetadata = () => {
+      if (Number.isFinite(a.duration) && a.duration > 0) giveUpAfter(Math.min(CLIP_MAX_MS, a.duration * 1000 + CLIP_MARGIN_MS));
+    };
+    giveUpAfter(CLIP_MAX_MS);
     a.src = clip.blobUrl;
-    a.play().catch(done);
+    try {
+      const p = a.play();
+      if (p?.catch) p.catch(e => finish(`not played: ${e?.name || e}`));
+    } catch (e) { finish(`not played: ${e?.name || e}`); }
   }
 
+  /** Stops what she is saying and drops what was waiting. */
   interrupt() {
     this.queue.forEach(c => { URL.revokeObjectURL(c.blobUrl); c.done?.(); });
     this.queue = [];
-    if (this.audio && this.playing) { this.audio.pause(); this.audio.onended = this.audio.onerror = null; }
+    if (this.current) {
+      const { finish } = this.current;
+      try { this.audio.pause(); } catch { /* nothing to pause */ }
+      finish('interrupted', false);
+    }
     this.playing = false;
   }
 

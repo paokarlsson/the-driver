@@ -19,8 +19,9 @@ The app works without the Worker too: leave `js/config.js` empty and it just rec
 2. [Voice setup (Cloudflare, step by step)](#voice-setup-cloudflare-step-by-step)
 3. [Trying the prompt](#trying-the-prompt)
 4. [Costs and limits](#costs-and-limits)
-5. [Troubleshooting](#troubleshooting)
-6. [Development](#development)
+5. [Exporting a drive's log](#exporting-a-drives-log)
+6. [Troubleshooting](#troubleshooting)
+7. [Development](#development)
 
 ---
 
@@ -50,11 +51,13 @@ The app works without the Worker too: leave `js/config.js` empty and it just rec
 | Hard braking ≥ 0.30 g, hard launch ≥ 0.25 g, hard corner ≥ 0.35 g | ready-made | Must play instantly, so these are prefetched at start. |
 | Speeding: over the limit by 6 km/h or 10 % (whichever is more) for 5 s | ready-made | At most once a minute. The limit comes from OpenStreetMap; where the road has none, nothing is judged. |
 | Style changes (calm ↔ rough over a few minutes) | Claude (`calmer` / `wilder`) | "Oh, suddenly we are careful? Did you spot a policeman?" |
-| Every 4–7 minutes of quiet driving | Claude (`jab`) | Idle remarks. |
+| Every 4–7 minutes of quiet driving | Claude (`jab`) | Idle remarks. If the car is standing still when one is due, she tries again every 20 s until it moves. |
 | Once per drive, 10–20 minutes in | Claude (`phoneCall`) | An old phone rings in the back seat. She takes the call (Gullan, Pippa, the Admiral…) and talks without a filter, including about "the new chauffeur", as if you could not hear. Try it at once with `theDriver.call()` in the console. |
 | Stop | Claude (`verdict`) | Names your driving profile and dismisses you. |
 
 If Claude or the network fails, she falls back to a ready-made line of the same kind.
+
+She can only watch and speak while the app is open on the screen. With the phone locked or another app in front, the browser puts the page to sleep: no GPS, no sensors, no voice. The app keeps the screen awake while you drive; where the phone refuses that, it says so under the dial.
 
 ### Who she is
 
@@ -88,7 +91,7 @@ Everything about her lives in `worker/src/countess.js`.
 
 ### Privacy
 
-- **Stays on the phone:** the recordings and your name (IndexedDB / localStorage).
+- **Stays on the phone:** the recordings and your name (IndexedDB / localStorage). A recording only leaves the phone when you export it yourself under the *i*.
 - **Sent for her lines:** only a few numbers about the drive (g-forces, speeds, minutes, counts).
 - **Sent for speed limits:** only which ~1 km map tiles you pass through, never your exact position.
 - **Cleaned first:** free text from the phone, such as your name, is reduced to plain letters before it reaches Claude.
@@ -257,10 +260,39 @@ Tune `SYSTEM_PROMPT`, `WORLD`, `BACKSTORY` and `KINDS` in `worker/src/countess.j
 
 ---
 
+## Exporting a drive's log
+
+Under the *i*, pick a drive and tap **Export log**. The phone's share sheet opens with one JSON file (AirDrop, Files, mail…); where files cannot be shared, it is saved as a download. A 15-minute drive is about 4–5 MB, most of it motion samples. Drives that were never stopped (the page was closed mid-drive) are listed too.
+
+The file holds, in this order:
+
+| Part | What it is |
+|---|---|
+| `overview` | Number of GPS and motion samples and the **longest gap** in each, plus every line she spoke, how many were skipped and how many live lines failed. |
+| `trip` | The summary saved at Stop: distance, times, g-forces, event counts, sensor counts. |
+| `log` | The journal, one entry per line, with `t` in seconds since Start. |
+| `gps`, `motion` | The raw recordings as tables (`fields` + `rows`). `rawT0` is the time of row time 0, in seconds since 1970. |
+
+Journal entries (`k`):
+
+| `k` | Meaning |
+|---|---|
+| `start`, `stop` | App version, permissions, whether it runs from the home screen; the summary at the end. |
+| `beat` | Every 30 s: speed, distance, sample counts, whether she is talking, whether the page is visible. **Missing beats mean the phone had put the app to sleep.** |
+| `page`, `screenLock` | The page was hidden or shown; the screen wake lock was taken, released, refused or is unsupported. |
+| `gps`, `motion` | First fix, GPS errors, first motion sample. |
+| `event`, `style`, `jab`, `call` | What the drive triggered. A `jab` with `skipped` says why she kept quiet. |
+| `voice` | Everything about a line: `live` (with the time it took), `live failed` (with the error), `prefetch failed`, `skipped` (with why), `say` (the text), `paused`, and `said` with how the clip ended: `ended`, `interrupted`, `gave up` (the phone paused it and never resumed) or `not played: <reason>`. |
+
+Drives recorded before the journal existed export with an empty `log`; the `overview` gaps and the `trip` summary still tell most of the story.
+
+---
+
 ## Troubleshooting
 
 | Symptom | Cause and fix |
 |---|---|
+| She greets and gives her verdict, but says nothing in between | Export the drive's log (above) and read `overview`. **A long `longestGapS`, or missing `beat` entries:** the phone locked or another app was in front, so the page was asleep; keep the app open on the screen. **`say` entries during the drive that you did not hear:** the phone played them somewhere else, typically a car's Bluetooth that connected after the greeting while the car was on another source. **No `say` entries and no `event`:** a calm drive only has the idle remarks every 4–7 minutes; look for `jab` entries and their `skipped` reason. **`live failed` and `prefetch failed`:** the Worker or the network; the error is in the entry. |
 | `/health` shows `"anthropicKey": false` or `"elevenlabsKey": false` | The secret is missing. Run `npx wrangler secret put …` again, then `npx wrangler deploy`. |
 | `"originAllowed": false`, or 403 in the browser console | The app's address is not in `ALLOWED_ORIGINS`. Use exactly the origin, e.g. `https://paokarlsson.github.io`, without a path or trailing slash. |
 | 502 with `ElevenLabs 401` | Wrong ElevenLabs key, or the key lacks text-to-speech permission. |
@@ -303,6 +335,7 @@ Sensors need HTTPS (or localhost) and a real phone. In the browser console:
 
 - `theDriver.trips()` lists saved trip summaries.
 - `theDriver.current()` shows the drive in progress.
+- `theDriver.log()` shows the journal of the drive in progress, or of the last one.
 - `theDriver.call()` makes her phone ring now (handy for demos).
 
 **Files**
@@ -312,6 +345,7 @@ Sensors need HTTPS (or localhost) and a real phone. In the browser console:
 | `js/app.js` | UI, start/stop, wiring |
 | `js/trip.js` | g-forces, events, style changes, trip summary |
 | `js/voice.js` | fetching and playing her lines |
+| `js/export.js` | a drive's log as one JSON file |
 | `js/name.js` | tidying the typed name |
 | `js/limits.js` | map tiles from the Worker, matching to the road you are on |
 | `js/config.js` | the Worker's address |
