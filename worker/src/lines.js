@@ -52,6 +52,14 @@ export const LINES = {
     '[weary] I came in a hat. I now have no idea where the hat is.',
     '[dry] Do you take every bend as though it insulted your mother?',
   ],
+  speeding: [
+    '[sniffs] Are we fleeing the paparazzi? There are none. Nobody is interested in you.',
+    '[dry] The sign said one number. You appear to have read another.',
+    '[disdainful] Herregud. Is there a fire? Because I see no fire. Only you.',
+    '[weary] If the police stop us, I shall say I have never met you. It will be almost true.',
+    '[tuts] One does not hurry, darling. One arrives. Eventually, and with dignity.',
+    '{2} [dry] The late Count drove this fast once. Once.',
+  ],
   calmer: [
     '[sniffs] Oh, suddenly we are careful. Did you spot a policeman?',
     '[dry] Jaså. Good manners at last. I give it four minutes.',

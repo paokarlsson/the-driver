@@ -4,12 +4,14 @@
 //
 //   POST /bank  {app, kind, exclude?: [lineId]}      ready-made line, cached in R2
 //   POST /live  {app, kind, event?, trip?, ...}      Claude writes a line, ElevenLabs speaks it
+//   GET  /limits?tile=I_J                            speed limits for one ~1 km map tile (JSON)
 //   GET  /health                                     configuration check, no secrets
 //
 // Several apps can share one Worker and one bucket: audio is stored under
 // <app>/<voice>/<model>/<hash>.mp3.
 import { LINES, BANK_KINDS, pickLine } from './lines.js';
 import { LIVE_KINDS, buildRequest, cleanLine } from './countess.js';
+import { parseTile, getTile } from './limits.js';
 
 const DEFAULTS = {
   ANTHROPIC_URL: 'https://api.anthropic.com',
@@ -39,10 +41,26 @@ export default {
           voice: !!voiceFor(env, 'the-driver'),
           cache: !!env.VOICE_CACHE,
           rateLimit: !!env.LIVE_LIMIT,
+          limitsRateLimit: !!env.LIMITS_LIMIT,
           claudeModel: cfg(env, 'CLAUDE_MODEL'),
           ttsModel: cfg(env, 'TTS_MODEL'),
           originAllowed: !!cors,
         }, 200, cors);
+      }
+      if (url.pathname === '/limits' && request.method === 'GET') {
+        if (!cors) return json({ error: 'origin not allowed' }, 403);
+        const tile = parseTile(url.searchParams.get('tile'));
+        if (!tile) return json({ error: 'bad tile' }, 400, cors);
+        const ip = request.headers.get('CF-Connecting-IP') || 'local';
+        if (env.LIMITS_LIMIT && !(await env.LIMITS_LIMIT.limit({ key: ip })).success) {
+          return json({ error: 'slow down' }, 429, cors);
+        }
+        const overpass = env.OVERPASS_URL ? { endpoints: [env.OVERPASS_URL] } : {};
+        const { text, source } = await getTile(env, ctx, tile, overpass).catch(e => { throw httpError(503, e.message || 'map data unavailable'); });
+        return new Response(text, {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, max-age=86400', 'X-Source': source, ...cors },
+        });
       }
       if (request.method !== 'POST' || !['/bank', '/live'].includes(url.pathname)) {
         return json({ error: 'not found' }, 404, cors);

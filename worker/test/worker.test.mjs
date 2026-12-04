@@ -261,3 +261,12 @@ test('phone call: longer line allowed, gets more tokens', () => {
   assert.ok(cleanLine(call, 'phoneCall').length > 300);
   assert.ok(cleanLine(call, 'jab').length <= 221);
 });
+
+test('speeding facts reach the prompt as numbers', () => {
+  const req = buildRequest('speeding', { event: { type: 'speeding', kmh: 68, limit: 50, over: 18 }, trip: { counts: { speeding: 2 }, overLimitPct: 22, maxOverKmh: 21 } }, { model: 'm' });
+  const m = req.messages[0].content;
+  assert.match(m, /"limitKmh": 50/);
+  assert.match(m, /"overLimitKmh": 18/);
+  assert.match(m, /"timesSpeeding": 2/);
+  assert.match(m, /"worstOverLimitKmh": 21/);
+});

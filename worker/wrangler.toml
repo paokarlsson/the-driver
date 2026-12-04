@@ -20,6 +20,11 @@ name = "BANK_LIMIT"
 namespace_id = "7302"
 simple = { limit = 40, period = 60 }
 
+[[ratelimits]]
+name = "LIMITS_LIMIT"
+namespace_id = "7303"
+simple = { limit = 30, period = 60 }
+
 [vars]
 # Where the app is served from. Comma-separated, no trailing slash.
 ALLOWED_ORIGINS = "https://paokarlsson.github.io"

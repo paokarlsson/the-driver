@@ -5,9 +5,11 @@
 A slim web app that captures your driving style with nothing but your phone's GPS and motion sensors, while a disdainful Swedish countess with an English boarding-school accent comments on it from the back seat. No OBD dongle, no install, nothing to sign up for. She is never satisfied.
 
 - **App:** static files on GitHub Pages (`index.html`, `css/`, `js/`).
-- **Voice:** a small Cloudflare Worker (`worker/`) that holds the Claude and ElevenLabs keys, writes her lines with Claude, speaks them with ElevenLabs (Eleven v4) and caches the audio in R2.
+- **Worker:** a small Cloudflare Worker (`worker/`). It does two jobs:
+  - **Voice:** it holds the Claude and ElevenLabs keys, writes her lines with Claude, speaks them with ElevenLabs (Eleven v4) and caches the audio in R2.
+  - **Speed limits:** it fetches speed limits from OpenStreetMap (Overpass) and caches them in R2 per map tile.
 
-The app works without the voice too: leave `js/config.js` empty and it just records your drive in silence.
+The app works without the Worker too: leave `js/config.js` empty and it just records your drive in silence, without speed limits.
 
 ---
 
@@ -30,6 +32,8 @@ The app works without the voice too: leave `js/config.js` empty and it just reco
  GPS + gyro + accelerometer
    → js/trip.js: g-forces, events,
      style changes, trip summary
+ GPS fix: which ~1 km tile? ─ GET /limits?tile=I_J ─► R2 cache? ──────────► Overpass (OpenStreetMap)
+   ◄── roads + limits; matched to the road you are on, on the phone
  Driving event ──── POST /bank ───────►  pick a ready-made line ─► R2 cache? ─► ElevenLabs (once)
  Greeting, style change, idle jab,
  verdict ────────── POST /live ───────►  Claude writes a line ───────────────► Claude API
@@ -44,6 +48,7 @@ The app works without the voice too: leave `js/config.js` empty and it just reco
 | First tap on Start | ready-made (`askName`) | She asks your name and you type it in (no microphone). From then on she calls you something *almost* right. You may refuse, which she remarks on. |
 | Start | Claude (`greeting`) | Personal, knows your (wrong) name and how many drives you have done. |
 | Hard braking ≥ 0.30 g, hard launch ≥ 0.25 g, hard corner ≥ 0.35 g | ready-made | Must play instantly, so these are prefetched at start. |
+| Speeding: over the limit by 6 km/h or 10 % (whichever is more) for 5 s | ready-made | At most once a minute. The limit comes from OpenStreetMap; where the road has none, nothing is judged. |
 | Style changes (calm ↔ rough over a few minutes) | Claude (`calmer` / `wilder`) | "Oh, suddenly we are careful? Did you spot a policeman?" |
 | Every 4–7 minutes of quiet driving | Claude (`jab`) | Idle remarks. |
 | Once per drive, 10–20 minutes in | Claude (`phoneCall`) | An old phone rings in the back seat. She takes the call (Gullan, Pippa, the Admiral…) and talks without a filter, including about "the new chauffeur", as if you could not hear. Try it at once with `theDriver.call()` in the console. |
@@ -74,7 +79,19 @@ Everything about her lives in `worker/src/countess.js`.
 
 **Ready-made lines** are in `worker/src/lines.js`. Edit freely; a line starting with `{n}` is held back until n drives.
 
-**Privacy:** the recordings and your name stay on the phone (IndexedDB / localStorage). The Worker only receives a few numbers about the drive (g-forces, speeds, minutes, counts), never positions. Free text from the phone, such as your name, is reduced to plain letters before it reaches Claude.
+### Speed limits
+
+- **Map tiles:** the phone asks the Worker for the map tile it is in, about 1 × 1 km (`GET /limits?tile=5933_903`). Near a tile edge it also asks for the neighbouring tile.
+- **Fetching and caching:** the Worker fetches all drivable roads in the tile from Overpass, with their `maxspeed` tags, including Swedish zones like `SE:urban` and per-direction limits. It stores a compact version in R2 for 30 days, so each tile is fetched from Overpass about once a month, whoever drives there. If Overpass is down, it serves an older copy.
+- **Matching to your road:** the phone matches each GPS fix to the nearest road, using the driving direction to pick the right road at crossings. A new limit must be seen on 3 fixes in a row before it applies.
+- **On screen:** the limit is shown next to the speed, as in "54 km/h · limit 50".
+
+### Privacy
+
+- **Stays on the phone:** the recordings and your name (IndexedDB / localStorage).
+- **Sent for her lines:** only a few numbers about the drive (g-forces, speeds, minutes, counts).
+- **Sent for speed limits:** only which ~1 km map tiles you pass through, never your exact position.
+- **Cleaned first:** free text from the phone, such as your name, is reduced to plain letters before it reaches Claude.
 
 ---
 
@@ -143,7 +160,7 @@ Everything else can stay as it is:
 - **`CLAUDE_MODEL`**: Claude Haiku, which is fast and cheap.
 - **`TTS_MODEL`**: Eleven v4. Use `eleven_v4_turbo` for less delay.
 - **`DAILY_LIVE_LIMIT`**: a soft daily cap on Claude-written lines.
-- **Rate limits:** each IP may make at most 6 live and 40 ready-made requests per minute.
+- **Rate limits:** each IP may make at most 6 live, 40 ready-made and 30 map-tile requests per minute.
 
 ### 6. Add the secrets
 
@@ -172,6 +189,9 @@ curl -s -H "Origin: $ORIGIN" $URL/health
 # A ready-made line (the first call generates it, the next ones come from R2)
 curl -s -D - -o bank.mp3 -X POST -H "Origin: $ORIGIN" -H "Content-Type: application/json" \
   -d '{"kind":"hardBrake"}' $URL/bank | grep -i x-line
+
+# Speed limits for one map tile (central Stockholm); the second call says X-Source: cache
+curl -s -D - -H "Origin: $ORIGIN" "$URL/limits?tile=5933_903" | head -c 600
 
 # A line written by Claude
 curl -s -D - -o live.mp3 -X POST -H "Origin: $ORIGIN" -H "Content-Type: application/json" \
@@ -226,6 +246,7 @@ Tune `SYSTEM_PROMPT`, `WORLD`, `BACKSTORY` and `KINDS` in `worker/src/countess.j
   - A typical drive has a greeting, a couple of style remarks, a few jabs and a verdict: roughly 6–10 live lines, so around 5–10 cents.
 - **Claude:** Haiku is a small fraction of the ElevenLabs cost per line.
 - **Cloudflare:** Workers (100,000 requests a day) and R2 (10 GB) are free at this scale.
+- **Overpass (speed limits):** free public servers run by volunteers. Because tiles are cached for 30 days in R2, a whole office driving the same roads costs Overpass only a handful of requests.
 
 **Protection against a runaway bill**
 
@@ -250,6 +271,7 @@ Tune `SYSTEM_PROMPT`, `WORLD`, `BACKSTORY` and `KINDS` in `worker/src/countess.j
 | No sound on iPhone | Check the ring/silent switch and the volume. Audio only starts after tapping Start. |
 | She never asks for a name | She only asks once, and only when the voice is set up. Open the *i* and choose *Forget my name* to be asked again. |
 | Changed the voice and still hear the old one | You will not: the voice ID is part of the cache key. Old clips stay in R2 until you delete them in the dashboard. |
+| No speed limit shown | The road has no `maxspeed` in OpenStreetMap (common on small roads), or the tile could not be fetched. `curl "$URL/limits?tile=…"` shows the roads; a 503 means all Overpass servers were busy, so the phone retries after 30 s. You can add missing limits at [openstreetmap.org](https://www.openstreetmap.org). |
 | See what the Worker is doing | `npx wrangler tail` streams its logs live. |
 
 ---
@@ -275,7 +297,7 @@ python3 -m http.server 8080   # serve the app on http://localhost:8080
 2. Run `cd worker && npx wrangler dev`.
 3. Open `http://localhost:8080/?voice=http://localhost:8787`.
 
-The local Worker uses a local R2 and the real APIs. `ANTHROPIC_URL` and `ELEVENLABS_URL` can point it at fakes.
+The local Worker uses a local R2 and the real APIs. `ANTHROPIC_URL`, `ELEVENLABS_URL` and `OVERPASS_URL` can point it at fakes.
 
 Sensors need HTTPS (or localhost) and a real phone. In the browser console:
 
@@ -291,9 +313,11 @@ Sensors need HTTPS (or localhost) and a real phone. In the browser console:
 | `js/trip.js` | g-forces, events, style changes, trip summary |
 | `js/voice.js` | fetching and playing her lines |
 | `js/name.js` | tidying the typed name |
+| `js/limits.js` | map tiles from the Worker, matching to the road you are on |
 | `js/config.js` | the Worker's address |
 | `js/sensors.js`, `lateral.js`, `geo.js`, `rawstore.js` | from [ecodriving](https://github.com/paokarlsson/ecodriving): sensors, mounting-independent g-force, raw data storage |
 | `worker/src/index.js` | the Worker: CORS, rate limits, R2 cache, Claude, ElevenLabs |
 | `worker/src/countess.js` | persona, world, backstory, prompt building and output cleanup |
+| `worker/src/limits.js` | speed limits: Overpass query, `maxspeed` parsing, compact tiles, R2 cache |
 | `worker/src/lines.js` | ready-made lines |
 | `worker/scripts/try-prompts.mjs` | try the prompt against the real APIs |

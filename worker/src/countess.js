@@ -92,6 +92,7 @@ const KINDS = {
   hardBrake: 'The driver just braked hard.',
   hardAccel: 'The driver just accelerated hard from a standstill or at speed.',
   hardCorner: 'The driver just took a corner hard and you were thrown sideways.',
+  speeding: 'The driver has been going over the speed limit for a while. Disapprove (you never want them to go faster), perhaps assume they are fleeing something.',
   calmer: 'After a rough stretch, the driver has suddenly become careful and smooth. Be suspicious of the change.',
   wilder: 'After a calm stretch, the driver has gone back to rough driving. Note that the civilised act did not last.',
   jab: 'Nothing in particular has happened for a while. Make an idle, unprompted remark about the driving, the trip or your situation.',
@@ -115,7 +116,7 @@ export function factSheet(kind, input = {}) {
   const c = t.counts || {};
   const facts = {
     situation: KINDS[kind],
-    event: e && e.type ? { gForce: num(e.g, 2), speedKmh: num(e.kmh) } : undefined,
+    event: e && e.type ? { gForce: num(e.g, 2), speedKmh: num(e.kmh), limitKmh: num(e.limit), overLimitKmh: num(e.over) } : undefined,
     trip: {
       minutesDriven: num(t.movingMin, 1),
       minutesStandingStill: num(t.stoppedMin, 1),
@@ -128,6 +129,9 @@ export function factSheet(kind, input = {}) {
       hardBrakes: num(c.hardBrake),
       hardLaunches: num(c.hardAccel),
       hardCorners: num(c.hardCorner),
+      timesSpeeding: num(c.speeding),
+      shareOfTimeOverLimitPct: num(t.overLimitPct),
+      worstOverLimitKmh: num(t.maxOverKmh),
       styleChanges: Array.isArray(t.styleChanges) ? t.styleChanges.filter(s => s === 'calmer' || s === 'wilder').slice(-6) : undefined,
     },
     localTime: /^\d{1,2}:\d{2}$/.test(input.localTime || '') ? input.localTime : undefined,

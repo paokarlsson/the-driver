@@ -98,3 +98,40 @@ test('one hard brake on a calm drive is not a style change', () => {
   const { styles } = drive([{ dur: 8, a: 2, yaw: 0 }, ...cruiseWithBends(65), ...hardBrake(), ...cruiseWithBends(10)]);
   assert.deepEqual(styles, []);
 });
+
+test('speeding: held over the limit by a margin gives one event, a brief overshoot none', () => {
+  // 50 km/h road; cruise at ~58 (8 over) for 20 s, later a 3 s blip to 60
+  const events = [];
+  const trip = new Trip({ onEvent: e => events.push(e) });
+  trip.setLimit(50);
+  let t = 0, lat = 59.3;
+  const fix = kmh => { trip.addGps({ t, lat, lon: 18, accuracy: 5, speed: kmh / 3.6, heading: 0 }); lat += kmh / 3.6 / 111320; t += 1; };
+  for (let i = 0; i < 10; i++) fix(48);
+  for (let i = 0; i < 20; i++) fix(58);
+  assert.equal(events.filter(e => e.type === 'speeding').length, 1);
+  const e = events[0];
+  assert.equal(e.limit, 50);
+  assert.equal(e.over, 8);
+  for (let i = 0; i < 70; i++) fix(48);
+  for (let i = 0; i < 3; i++) fix(60);
+  for (let i = 0; i < 10; i++) fix(48);
+  assert.equal(events.length, 1, 'a 3 s blip is not speeding');
+  const s = trip.summary();
+  assert.equal(s.counts.speeding, 1);
+  assert.ok(s.overLimitPct > 10 && s.overLimitPct < 30, `pct ${s.overLimitPct}`);
+  assert.equal(s.maxOverKmh, 10);
+});
+
+test('speeding: 5 over on a 30 road counts, 8 over on a 110 road does not', () => {
+  const run = (limit, kmh) => {
+    const ev = [];
+    const trip = new Trip({ onEvent: e => ev.push(e) });
+    trip.setLimit(limit);
+    for (let t = 0; t < 15; t++) trip.addGps({ t, lat: 59.3 + t * 1e-4, lon: 18, accuracy: 5, speed: kmh / 3.6, heading: 0 });
+    return ev.length;
+  };
+  assert.equal(run(30, 36), 1);
+  assert.equal(run(110, 118), 0);
+  assert.equal(run(110, 122), 1);
+  assert.equal(run(null, 150), 0, 'unknown limit: no judgement');
+});

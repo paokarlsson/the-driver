@@ -5,6 +5,7 @@ import { Trip } from './trip.js';
 import { Voice } from './voice.js';
 import { voiceUrl } from './config.js';
 import { cleanTypedName } from './name.js';
+import { LimitMap } from './limits.js';
 
 const dial = document.getElementById('dial');
 const startBtn = document.getElementById('start-btn');
@@ -49,7 +50,7 @@ const voice = new Voice({
   onLine: ({ text }) => { said = { text, until: Date.now() + Math.max(5000, text.length * 90) }; if (!run) setStatus(lastTook || '', text); },
 });
 let lastTook = null;
-const EVENT_KINDS = ['hardBrake', 'hardAccel', 'hardCorner'];
+const EVENT_KINDS = ['hardBrake', 'hardAccel', 'hardCorner', 'speeding'];
 const JAB_MIN_S = 240, JAB_MAX_S = 420;
 const CALL_MIN_S = 600, CALL_MAX_S = 1200;   // her phone rings once, 10–20 driving minutes in
 
@@ -90,7 +91,7 @@ function tick() {
   else if (run.error) sub = run.error;
   else if (noMotion) sub = run.motionDenied ? 'Motion sensors not allowed' : 'No motion sensors';
   else if (!run.gpsOk) sub = 'Finding GPS…';
-  else sub = `${Math.round(n.kmh)} km/h`;
+  else sub = run.limit ? `${Math.round(n.kmh)} km/h · limit ${run.limit}` : `${Math.round(n.kmh)} km/h`;
   setStatus(fmt(ms), sub);
   run.raf = requestAnimationFrame(tick);
 }
@@ -149,12 +150,20 @@ async function start() {
   voice.unlock();
   const perm = await requestMotionPermission();
   const trip = new Trip({ saved: load(KEY_AXES, null), onEvent, onStyle });
+  const limits = new LimitMap({ url: voiceUrl() });
   const logId = `trip-${new Date().toISOString()}`;
   run = { skippedName: skipNext, startedAt: Date.now(), trip, raw: new RawRecorder(logId), logId, events: [], stops: [], gpsOk: false, error: null };
   run.motionDenied = perm.motion !== 'granted';
 
   run.stops.push(watchGps(
-    obs => { run.gpsOk = true; if (run.error === 'No GPS fix right now') run.error = null; run.raw.addGps(obs); trip.addGps(obs); },
+    obs => {
+      run.gpsOk = true;
+      if (run.error === 'No GPS fix right now') run.error = null;
+      run.raw.addGps(obs);
+      run.limit = limits.update(obs);
+      trip.setLimit(run.limit);
+      trip.addGps(obs);
+    },
     err => { run.error = err.message === 'Platsbehörighet nekades' ? 'Location not allowed' : 'No GPS fix right now'; },
   ));
   run.stops.push(watchMotion(m => { run.raw.addMotion(m); trip.addMotion(m); }));
@@ -266,7 +275,7 @@ infoDlg.addEventListener('click', (e) => { if (e.target === infoDlg) infoDlg.clo
 // For the curious colleague with devtools open.
 window.theDriver = {
   trips: () => load(KEY_TRIPS, []),
-  current: () => run?.trip.summary(),
+  current: () => run && { ...run.trip.summary(), limitNow: run.limit },
   // For demos: make her phone ring now.
   call: () => { if (run) { run.callAt = 0; run.called = false; run.lastEventAt = 0; run.trip.meter.v = Math.max(run.trip.meter.v, 5); checkCall(); } },
 };

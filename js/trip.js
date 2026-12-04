@@ -16,7 +16,14 @@ export const THRESH = {
   wildWindowS: 180,   // ≥ wildEvents events within this window = rough driving
   wildEvents: 2,
   calmS: 240,         // this long moving without events = calm driving
+  overKmh: 6,         // speeding: at least this far over the limit …
+  overPct: 0.10,      // … or this share of it, whichever is larger
+  overHoldS: 5,       // … for this long
+  overCooldownS: 60,
 };
+
+/** How far over the limit counts as speeding (km/h). */
+export const speedingMargin = limit => Math.max(THRESH.overKmh, limit * THRESH.overPct);
 
 /** Gyro axis from GPS course change over one GPS interval (same method as ecodriving). */
 function learnGyro(meter, prev, cur) {
@@ -61,18 +68,44 @@ export class Trip {
     this.lastFix = null;
     this.samples = [];          // one per GPS fix: {t, kmh, lonG, side, acc}
     this.hold = { hardBrake: 0, hardAccel: 0, hardCorner: 0 };
-    this.lastEvent = { hardBrake: -Infinity, hardAccel: -Infinity, hardCorner: -Infinity };
-    this.counts = { hardBrake: 0, hardAccel: 0, hardCorner: 0 };
+    this.lastEvent = { hardBrake: -Infinity, hardAccel: -Infinity, hardCorner: -Infinity, speeding: -Infinity };
+    this.counts = { hardBrake: 0, hardAccel: 0, hardCorner: 0, speeding: 0 };
+    this.limit = null;          // speed limit where the car is (km/h), null = unknown
+    this.overHold = 0;
     this.stats = {
       distanceM: 0, movingS: 0, stoppedS: 0,
       maxKmh: 0, maxBrakeG: 0, maxAccelG: 0, maxSideG: 0,
       jerkSum: 0, jerkN: 0,
+      limitKnownS: 0, overS: 0, maxOverKmh: 0,
     };
     this.gpsCount = 0;
     this.motionCount = 0;
   }
 
   get v() { return this.meter.v; }
+
+  /** Speed limit for the next GPS fix (km/h, or null when unknown). */
+  setLimit(limit) { this.limit = Number.isFinite(limit) && limit > 0 ? limit : null; }
+
+  /** Speeding is judged once per GPS fix: over the limit by a margin, for a while. */
+  judgeSpeed(t, dt, kmh, good) {
+    if (this.limit == null || !good || dt <= 0 || dt > 5) { this.overHold = 0; return; }
+    const st = this.stats;
+    st.limitKnownS += dt;
+    const over = kmh - this.limit;
+    if (over > st.maxOverKmh) st.maxOverKmh = over;
+    if (over >= speedingMargin(this.limit)) {
+      st.overS += dt;
+      this.overHold += dt;
+      if (this.overHold >= THRESH.overHoldS && t - this.lastEvent.speeding >= THRESH.overCooldownS) {
+        this.lastEvent.speeding = t;
+        this.counts.speeding++;
+        this.eventTimes.push(t);
+        this.calmSince = 0;
+        this.onEvent({ type: 'speeding', t, kmh: Math.round(kmh), limit: this.limit, over: Math.round(over) });
+      }
+    } else this.overHold = 0;
+  }
 
   addGps(o) {
     this.gpsCount++;
@@ -100,7 +133,8 @@ export class Trip {
     if (good && kmh > this.stats.maxKmh) this.stats.maxKmh = kmh;
 
     const c = this.meter.current();
-    const s = { t: o.t - this.t0, kmh, lonG: c.lonSrc ? c.lonG : null, side: c.side, acc: o.accuracy };
+    const s = { t: o.t - this.t0, kmh, lonG: c.lonSrc ? c.lonG : null, side: c.side, acc: o.accuracy, limit: this.limit };
+    if (prev) this.judgeSpeed(s.t, o.t - prev.t, kmh, good);
     const last = this.samples[this.samples.length - 1];
     if (last && s.lonG != null && last.lonG != null && kmh > THRESH.minSpeed * 3.6) {
       const dt = s.t - last.t;
@@ -189,6 +223,9 @@ export class Trip {
       maxAccelG: r2(st.maxAccelG),
       maxSideG: r2(st.maxSideG),
       jerk: st.jerkN ? r2(st.jerkSum / st.jerkN) : null,
+      limitKnownMin: Math.round(st.limitKnownS / 6) / 10,
+      overLimitPct: st.limitKnownS > 30 ? Math.round(100 * st.overS / st.limitKnownS) : null,
+      maxOverKmh: Math.round(Math.max(0, st.maxOverKmh)),
       counts: { ...this.counts },
       styleChanges: this.styleChanges.slice(),
       sensors: { gps: this.gpsCount, motion: this.motionCount, fwdAxis: !!this.meter.fwd, gyroAxis: !!this.meter.axis },

@@ -1,5 +1,6 @@
-// Address of the voice Worker (see README, "Voice setup"), for example
-// 'https://the-driver-voice.yourname.workers.dev'. Leave empty to drive in silence.
+// Address of the Worker (see README, "Voice setup"), for example
+// 'https://the-driver-voice.yourname.workers.dev'. It serves her voice and the
+// speed limits. Leave empty to drive in silence and without speed limits.
 export const VOICE_URL = '';
 
 // For testing another Worker without a commit: open the app once with
