@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111111">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>The Driver</title>
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <button id="info-btn" class="info-btn" type="button" aria-label="About The Driver">i</button>
+
+  <main>
+    <button id="start-btn" class="start-btn" type="button">Start</button>
+    <p id="status" class="status" aria-live="polite"></p>
+  </main>
+
+  <dialog id="info" class="info">
+    <h1>The Driver</h1>
+    <p class="sub">as judged by the Countess</p>
+    <p>Mount your phone, press Start and drive. The Countess watches your braking, cornering, speed and smoothness through the phone's GPS and motion sensors, and shares her opinion.</p>
+    <p>She is never satisfied. Do not take it personally.</p>
+    <p class="fine">Keep your eyes on the road. Nothing leaves your phone except the lines she speaks.</p>
+    <form method="dialog"><button class="close-btn">Close</button></form>
+  </dialog>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
