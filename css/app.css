@@ -56,7 +56,7 @@ main {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2.2rem;
+  gap: 1.6rem;
   padding: env(safe-area-inset-top) 1rem env(safe-area-inset-bottom);
 }
 
@@ -168,20 +168,14 @@ main {
 @keyframes flash { 0% { stroke: #fff6dd; } 100% { } }
 
 .status {
-  height: 4.4rem;
+  height: 2.7em;
+  max-width: min(84vw, 340px);
   margin: 0;
-  font: 500 2.2rem/1 var(--serif);
-  letter-spacing: 0.06em;
-  color: var(--fg);
-  font-variant-numeric: lining-nums tabular-nums;
-  text-align: center;
-}
-.status small {
-  display: block;
-  margin-top: 0.6rem;
-  font: italic 500 1.05rem var(--serif);
-  letter-spacing: 0.04em;
+  overflow: hidden;
+  font: italic 500 0.95rem/1.35 var(--serif);
+  letter-spacing: 0.03em;
   color: var(--muted);
+  text-align: center;
 }
 
 /* ---------- Info ---------- */
@@ -208,56 +202,57 @@ main {
   border-radius: 4px;
   background: linear-gradient(180deg, #17120d, #0c0907);
   color: var(--fg);
-  padding: 2rem 1.75rem 1.5rem;
-  line-height: 1.6;
+  padding: 1.4rem 1.3rem 1.1rem;
+  font-size: 0.88rem;
+  line-height: 1.5;
   text-align: center;
   box-shadow: 0 30px 80px rgb(0 0 0 / 0.8);
 }
 .info::backdrop { background: rgb(0 0 0 / 0.75); backdrop-filter: blur(4px); }
 .info h1 {
-  margin: 0 0 1.2rem;
-  font: 600 1.9rem var(--serif);
+  margin: 0 0 0.8rem;
+  font: 600 1.35rem var(--serif);
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--gold);
 }
-.info p { margin: 0 0 1rem; }
-.info .fine { font-size: 0.8rem; color: var(--muted); }
+.info p { margin: 0 0 0.7rem; }
+.info .fine { font-size: 0.7rem; line-height: 1.45; color: var(--muted); }
 .close-btn {
-  margin-top: 0.5rem;
-  padding: 0.6rem 1.6rem;
+  margin-top: 0.3rem;
+  padding: 0.45rem 1.3rem;
   border: 1px solid var(--gold);
   border-radius: 2px;
   background: transparent;
   color: var(--gold);
-  font: italic 500 1.1rem var(--serif);
+  font: italic 500 1rem var(--serif);
   letter-spacing: 0.06em;
   cursor: pointer;
 }
 
-.name-dlg .sub { margin: -0.6rem 0 1.2rem; font: italic 500 1.05rem var(--serif); color: var(--muted); }
+.name-dlg .sub { margin: -0.4rem 0 0.8rem; font: italic 500 0.95rem var(--serif); color: var(--muted); }
 .name-input {
   width: 100%;
-  padding: 0.7rem 0.2rem;
+  padding: 0.5rem 0.2rem;
   border: 0;
   border-bottom: 1px solid var(--gold-lo);
   background: transparent;
   color: var(--fg);
-  font: 500 1.6rem var(--serif);
+  font: 500 1.35rem var(--serif);
   text-align: center;
   outline: none;
 }
 .name-input:focus { border-bottom-color: var(--gold); }
 .name-input::placeholder { color: #5a5146; font-style: italic; }
-.name-hint { min-height: 1.2em; margin: 0.4rem 0 0.6rem; font: italic 0.95rem var(--serif); color: var(--gold); }
+.name-hint { min-height: 1.2em; margin: 0.3rem 0 0.4rem; font: italic 0.85rem var(--serif); color: var(--gold); }
 
 .forget-btn {
   display: block;
-  margin: 1rem auto 0;
+  margin: 0.7rem auto 0;
   border: 0;
   background: none;
   color: var(--muted);
-  font: 0.75rem var(--sans);
+  font: 0.7rem var(--sans);
   text-decoration: underline;
   cursor: pointer;
 }

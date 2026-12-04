@@ -48,9 +48,8 @@ let busy = false;
 let said = null;  // {text, until}
 const voice = new Voice({
   url: voiceUrl(),
-  onLine: ({ text, kind }) => { said = { text, until: Date.now() + Math.max(5000, text.length * 90) }; if (!run) setStatus(lastTook || '', text); remember(text, kind); },
+  onLine: ({ text, kind }) => { said = { text, until: Date.now() + Math.max(5000, text.length * 90) }; if (!run) setStatus(text); remember(text, kind); },
 });
-let lastTook = null;
 const EVENT_KINDS = ['hardBrake', 'hardAccel', 'hardCorner', 'speeding'];
 const JAB_MIN_S = 240, JAB_MAX_S = 420;
 const CALL_MIN_S = 600, CALL_MAX_S = 1200;   // her phone rings once, 10–20 driving minutes in
@@ -63,10 +62,8 @@ function fmt(ms) {
   return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
 }
 
-function setStatus(main, sub = '') {
-  statusEl.innerHTML = '';
-  statusEl.append(main);
-  if (sub) { const s = document.createElement('small'); s.textContent = sub; statusEl.append(s); }
+function setStatus(text = '') {
+  statusEl.textContent = text;
 }
 
 // G-force dot inside the dial: 0.5 g reaches the edge of the button.
@@ -85,15 +82,14 @@ function tick() {
   sweep.style.strokeDasharray = `${p} ${100 - p}`;
   const n = run.trip.now();
   drawDot(n.lonG, n.side);
-  let sub;
+  let text = '';
   // Some browsers answer the permission question oddly, so judge by whether data arrives.
   const noMotion = ms > 3000 && run.trip.motionCount === 0;
-  if (said && Date.now() < said.until) sub = said.text;
-  else if (run.error) sub = run.error;
-  else if (noMotion) sub = run.motionDenied ? 'Motion sensors not allowed' : 'No motion sensors';
-  else if (!run.gpsOk) sub = 'Finding GPS…';
-  else sub = run.limit ? `${Math.round(n.kmh)} km/h · limit ${run.limit}` : `${Math.round(n.kmh)} km/h`;
-  setStatus(fmt(ms), sub);
+  if (said && Date.now() < said.until) text = said.text;
+  else if (run.error) text = run.error;
+  else if (noMotion) text = run.motionDenied ? 'Motion sensors not allowed' : 'No motion sensors';
+  else if (!run.gpsOk) text = 'Finding GPS…';
+  if (statusEl.textContent !== text) setStatus(text);
   run.raf = requestAnimationFrame(tick);
 }
 
@@ -223,8 +219,7 @@ async function stop() {
   sweep.style.strokeDasharray = '0 100';
   gdot.style.transform = '';
   navigator.vibrate?.([20, 60, 20]);
-  lastTook = took;
-  setStatus(took, summary.distanceKm > 0 ? `${summary.distanceKm} km. Noted.` : 'Noted.');
+  setStatus(summary.distanceKm > 0 ? `${summary.distanceKm} km. Noted.` : 'Noted.');
   voice.reset();
   voice.prefetch('verdict');
   voice.live('verdict', { ...who(), trip: summary }, { priority: true });
@@ -236,7 +231,7 @@ async function toggle(fn) {
   if (busy) return;
   busy = true;
   try { await fn(); }
-  catch (e) { console.error(e); setStatus('', e.message || 'Something went wrong'); }
+  catch (e) { console.error(e); setStatus(e.message || 'Something went wrong'); }
   finally { busy = false; }
 }
 
