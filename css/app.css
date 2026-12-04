@@ -246,6 +246,16 @@ main {
 .name-input::placeholder { color: #5a5146; font-style: italic; }
 .name-hint { min-height: 1.2em; margin: 0.3rem 0 0.4rem; font: italic 0.85rem var(--serif); color: var(--gold); }
 
+.name-row {
+  display: block;
+  margin: 0.9rem 0 0;
+  font: 0.7rem var(--sans);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.name-row .name-input { margin-top: 0.1rem; font-size: 1.15rem; padding: 0.3rem 0.2rem; }
+
 .forget-btn {
   display: block;
   margin: 0.7rem auto 0;

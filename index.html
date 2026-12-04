@@ -39,8 +39,11 @@
     <p>Mount your phone. Press Start. Drive.</p>
     <p>That is all you need to know. The rest is better discovered on the road.</p>
     <p class="fine">GPS and motion sensors only. Your drives and name stay on the phone; she hears a short summary, and speed limits come by the square kilometre, never your exact position. Sound up, eyes on the road.</p>
+    <label class="name-row">Your name
+      <input id="info-name" class="name-input" type="text" maxlength="20" autocomplete="given-name" autocapitalize="words" spellcheck="false" placeholder="Not given">
+    </label>
+    <p id="info-name-hint" class="name-hint" aria-live="polite"></p>
     <form method="dialog"><button class="close-btn">Very well</button></form>
-    <button id="forget-btn" class="forget-btn" type="button" hidden>Forget my name</button>
   </dialog>
 
   <dialog id="name-dlg" class="info name-dlg">

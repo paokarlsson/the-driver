@@ -163,7 +163,7 @@ export function systemFor(tripsBefore) {
 }
 
 const KINDS = {
-  greeting: 'The driver has just pressed start. Greet them warmly as you settle into the back seat, determined to make a good impression, which you do not quite manage.',
+  greeting: 'The driver has just pressed start. Greet them warmly as you settle into the back seat, determined to make a good impression, which you do not quite manage. If the fact sheet gives their name, OPEN with the name joke: if nameJustWrittenDown is true, you are reading the name they have just written down for you, squinting at it without your glasses, and you read it out wrong (a mangled reading, or two or three wrong guesses in a row that you settle on with relief); otherwise you remember it with total confidence, and wrongly, perhaps differently from last time. Then carry on as if you had it exactly right. Up to 35 words.',
   hardBrake: 'The driver just braked hard. You got a fright, but you are being supportive.',
   hardAccel: 'The driver just accelerated hard from a standstill or at speed. Find something nice to say about it (never encourage it).',
   hardCorner: 'The driver just took a corner hard and you were thrown sideways. Stay gracious, if you can.',
@@ -213,6 +213,7 @@ export function factSheet(kind, input = {}) {
     tripsDrivenBefore: num(input.tripsBefore),
     yourMoodToday: moodFor(input.tripSeed),
     driversRealName: cleanName(input.driverName),
+    nameJustWrittenDown: input.nameNew === true && cleanName(input.driverName) ? true : undefined,
     yourRecentLines: Array.isArray(input.recentLines)
       ? input.recentLines.map(l => clampStr(l, 160)).filter(Boolean).slice(-4)
       : undefined,
@@ -267,7 +268,7 @@ export function cleanLine(raw, kind = 'jab') {
   }).replace(/\s+/g, ' ').trim();
   s = s.replace(/^["“”'‘’]+|["“”'‘’]+$/g, '').trim();
   if (s.length < 3) return null;
-  const max = kind === 'phoneCall' ? 650 : kind === 'verdict' ? 400 : 220;
+  const max = kind === 'phoneCall' ? 650 : kind === 'verdict' ? 400 : kind === 'greeting' ? 300 : 220;
   if (s.length > max) {
     const cut = s.slice(0, max);
     const end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? '));

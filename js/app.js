@@ -22,6 +22,7 @@ const KEY_NAME = 'thedriver.name';
 const KEY_DRIVES = 'thedriver.drives';   // real drives (≥ 1 km): unlocks her backstory
 const KEY_MEMORY = 'thedriver.memory';   // some of what she said on earlier drives, for her foggy memory
 const KEY_NAME_ASKED = 'thedriver.nameAsked';
+const KEY_NAME_NEW = 'thedriver.nameNew';     // name just written down: she reads it out (wrongly) at the next greeting
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* full or blocked */ } };
 
@@ -154,7 +155,9 @@ function fromAnEarlierDrive() {
 /** Greets the driver; if they would not give a name, she remarks on it first. */
 async function greet() {
   if (run?.skippedName) { await voice.sayAndWait('noName'); if (!run) return; }
-  voice.live('greeting', who(), { priority: true });
+  const nameNew = load(KEY_NAME_NEW, false) || undefined;
+  localStorage.removeItem(KEY_NAME_NEW);
+  voice.live('greeting', { ...who(), nameNew }, { priority: true });
 }
 
 async function start() {
@@ -262,6 +265,7 @@ document.getElementById('name-ok').addEventListener('click', e => {
   if (!name) { nameHint.textContent = 'A first name, darling. Letters will do.'; nameInput.focus(); return; }
   save(KEY_NAME, name);
   save(KEY_NAME_ASKED, true);
+  save(KEY_NAME_NEW, true);
   nameDlg.close();
   toggle(start);
 });
@@ -273,15 +277,34 @@ document.getElementById('name-skip').addEventListener('click', e => {
   toggle(start);
 });
 nameInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); document.getElementById('name-ok').click(); } });
-const forgetBtn = document.getElementById('forget-btn');
-function showForget() { forgetBtn.hidden = !load(KEY_NAME, null) && !load(KEY_NAME_ASKED, false); }
-forgetBtn.addEventListener('click', () => {
-  localStorage.removeItem(KEY_NAME);
-  localStorage.removeItem(KEY_NAME_ASKED);
-  forgetBtn.textContent = 'Forgotten.';
-  setTimeout(() => { forgetBtn.textContent = 'Forget my name'; showForget(); }, 1500);
+// The name can be changed (or cleared) under the i. A new name is read out at the next greeting.
+const infoName = document.getElementById('info-name');
+const infoNameHint = document.getElementById('info-name-hint');
+infoName.addEventListener('change', () => {
+  const typed = infoName.value.trim();
+  const old = load(KEY_NAME, null);
+  if (!typed) {
+    localStorage.removeItem(KEY_NAME);
+    localStorage.removeItem(KEY_NAME_NEW);
+    save(KEY_NAME_ASKED, true);
+    infoNameHint.textContent = old ? 'Darling it is, then.' : '';
+    return;
+  }
+  const name = cleanTypedName(typed);
+  if (!name) { infoNameHint.textContent = 'A first name, darling. Letters will do.'; return; }
+  infoName.value = name;
+  if (name === old) return;
+  save(KEY_NAME, name);
+  save(KEY_NAME_ASKED, true);
+  save(KEY_NAME_NEW, true);
+  infoNameHint.textContent = 'Noted.';
 });
-infoBtn.addEventListener('click', () => { showForget(); infoDlg.showModal(); });
+infoName.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); infoName.blur(); } });
+infoBtn.addEventListener('click', () => {
+  infoName.value = load(KEY_NAME, '') || '';
+  infoNameHint.textContent = '';
+  infoDlg.showModal();
+});
 infoDlg.addEventListener('click', (e) => { if (e.target === infoDlg) infoDlg.close(); });
 
 // For the curious colleague with devtools open.

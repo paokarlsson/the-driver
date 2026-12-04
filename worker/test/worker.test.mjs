@@ -222,6 +222,11 @@ test('names: only plain names reach the model, and she is told to get them wrong
   assert.equal(cleanName(42), undefined);
   const req = buildRequest('greeting', { driverName: 'Pär' }, { model: 'm' });
   assert.match(req.messages[0].content, /"driversRealName": "Pär"/);
+  assert.match(req.messages[0].content, /OPEN with the name joke/);
+  assert.equal(factSheet('greeting', { driverName: 'Pär' }).nameJustWrittenDown, undefined);
+  assert.equal(factSheet('greeting', { driverName: 'Pär', nameNew: true }).nameJustWrittenDown, true);
+  assert.equal(factSheet('greeting', { nameNew: true }).nameJustWrittenDown, undefined, 'no name, nothing to read');
+  assert.equal(factSheet('greeting', { driverName: 'Pär', nameNew: 'yes' }).nameJustWrittenDown, undefined);
   assert.match(SYSTEM_PROMPT, /NEVER say it correctly/);
   assert.match(SYSTEM_PROMPT, /never explicit/);
 });

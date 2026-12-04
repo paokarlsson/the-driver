@@ -269,7 +269,7 @@ Tune `SYSTEM_PROMPT`, `WORLD`, `BACKSTORY` and `KINDS` in `worker/src/countess.j
 | 429 `slow down` | Per-IP rate limit; wait a minute. |
 | 429 `daily limit reached` | `DAILY_LIVE_LIMIT` was hit; she falls back to ready-made lines until tomorrow (UTC). |
 | No sound on iPhone | Check the ring/silent switch and the volume. Audio only starts after tapping Start. |
-| She never asks for a name | She only asks once, and only when the voice is set up. Open the *i* and choose *Forget my name* to be asked again. |
+| She never asks for a name | She only asks once, before the first drive, and only when the voice is set up. Change or clear the name under the *i*. |
 | Changed the voice and still hear the old one | You will not: the voice ID is part of the cache key. Old clips stay in R2 until you delete them in the dashboard. |
 | No speed limit shown | The road has no `maxspeed` in OpenStreetMap (common on small roads), or the tile could not be fetched. `curl "$URL/limits?tile=…"` shows the roads; a 503 means all Overpass servers were busy, so the phone retries after 30 s. You can add missing limits at [openstreetmap.org](https://www.openstreetmap.org). |
 | See what the Worker is doing | `npx wrangler tail` streams its logs live. |
