@@ -38,9 +38,18 @@
     <h1>The Driver</h1>
     <p>Mount your phone. Press Start. Drive.</p>
     <p>That is all you need to know. The rest is better discovered on the road.</p>
-    <p class="fine">Uses your phone's GPS and motion sensors, and the microphone once if you allow it. Your recordings and your name stay on the phone; she only ever hears a short summary of the drive, without any locations. Turn the sound up, and keep your eyes on the road.</p>
+    <p class="fine">Uses your phone's GPS and motion sensors. Your recordings and your name stay on the phone; she only ever hears a short summary of the drive, without any locations. Turn the sound up, and keep your eyes on the road.</p>
     <form method="dialog"><button class="close-btn">Very well</button></form>
     <button id="forget-btn" class="forget-btn" type="button" hidden>Forget my name</button>
+  </dialog>
+
+  <dialog id="name-dlg" class="info name-dlg">
+    <h1>And you are…?</h1>
+    <p class="sub">One likes to know who is driving one.</p>
+    <input id="name-input" class="name-input" type="text" maxlength="20" autocomplete="given-name" autocapitalize="words" spellcheck="false" placeholder="Your first name" aria-label="Your first name">
+    <p id="name-hint" class="name-hint" aria-live="polite"></p>
+    <button id="name-ok" class="close-btn" type="button">Drive on</button>
+    <button id="name-skip" class="forget-btn" type="button">I would rather not say</button>
   </dialog>
 
   <script type="module" src="js/app.js"></script>

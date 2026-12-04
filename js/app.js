@@ -4,7 +4,7 @@ import { RawRecorder, persistStorage } from './rawstore.js';
 import { Trip } from './trip.js';
 import { Voice } from './voice.js';
 import { voiceUrl } from './config.js';
-import { canListen, listenForName } from './name.js';
+import { cleanTypedName } from './name.js';
 
 const dial = document.getElementById('dial');
 const startBtn = document.getElementById('start-btn');
@@ -138,19 +138,9 @@ const tripsBefore = () => Number(load(KEY_DRIVES, 0)) || 0;
 /** Sent with every live line. */
 const who = () => ({ driverName: load(KEY_NAME, null) || undefined, tripsBefore: tripsBefore() });
 
-/** First drive: she asks your name, then greets you (by the wrong one). */
+/** Greets the driver; if they would not give a name, she remarks on it first. */
 async function greet() {
-  const ask = voice.enabled && canListen() && !load(KEY_NAME, null) && !load(KEY_NAME_ASKED, false);
-  if (ask) {
-    save(KEY_NAME_ASKED, true);
-    await voice.sayAndWait('askName');
-    if (!run) return;
-    const name = await listenForName();
-    if (!run) return;
-    if (name) { save(KEY_NAME, name); console.info('[the-driver] name heard:', name); }
-    else await voice.sayAndWait('noName');
-    if (!run) return;
-  }
+  if (run?.skippedName) { await voice.sayAndWait('noName'); if (!run) return; }
   voice.live('greeting', who(), { priority: true });
 }
 
@@ -160,7 +150,7 @@ async function start() {
   const perm = await requestMotionPermission();
   const trip = new Trip({ saved: load(KEY_AXES, null), onEvent, onStyle });
   const logId = `trip-${new Date().toISOString()}`;
-  run = { startedAt: Date.now(), trip, raw: new RawRecorder(logId), logId, events: [], stops: [], gpsOk: false, error: null };
+  run = { skippedName: skipNext, startedAt: Date.now(), trip, raw: new RawRecorder(logId), logId, events: [], stops: [], gpsOk: false, error: null };
   run.motionDenied = perm.motion !== 'granted';
 
   run.stops.push(watchGps(
@@ -177,6 +167,7 @@ async function start() {
   said = null;
   tick();
 
+  skipNext = false;
   voice.tripsBefore = tripsBefore();
   greet();
   [...EVENT_KINDS, 'calmer', 'wilder', 'jab'].forEach(k => voice.prefetch(k));
@@ -215,13 +206,52 @@ async function stop() {
   await r.raw.close();
 }
 
-startBtn.addEventListener('click', async () => {
+async function toggle(fn) {
   if (busy) return;
   busy = true;
-  try { await (run ? stop() : start()); }
+  try { await fn(); }
   catch (e) { console.error(e); setStatus('', e.message || 'Something went wrong'); }
   finally { busy = false; }
+}
+
+// Before the very first drive she wants to know who is driving. The name is
+// typed (no microphone), and the drive starts from the dialog's buttons so
+// the phone still counts it as a tap (needed for audio and motion on iPhone).
+const nameDlg = document.getElementById('name-dlg');
+const nameInput = document.getElementById('name-input');
+const nameHint = document.getElementById('name-hint');
+const needsName = () => voice.enabled && !load(KEY_NAME, null) && !load(KEY_NAME_ASKED, false);
+let skipNext = false;
+
+startBtn.addEventListener('click', () => {
+  if (!run && needsName()) {
+    voice.unlock();
+    voice.sayAndWait('askName');
+    nameHint.textContent = '';
+    nameInput.value = '';
+    nameDlg.showModal();
+    return;
+  }
+  toggle(run ? stop : start);
 });
+
+document.getElementById('name-ok').addEventListener('click', e => {
+  e.preventDefault();
+  const name = cleanTypedName(nameInput.value);
+  if (!name) { nameHint.textContent = 'A first name, darling. Letters will do.'; nameInput.focus(); return; }
+  save(KEY_NAME, name);
+  save(KEY_NAME_ASKED, true);
+  nameDlg.close();
+  toggle(start);
+});
+document.getElementById('name-skip').addEventListener('click', e => {
+  e.preventDefault();
+  save(KEY_NAME_ASKED, true);
+  nameDlg.close();
+  skipNext = true;
+  toggle(start);
+});
+nameInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); document.getElementById('name-ok').click(); } });
 const forgetBtn = document.getElementById('forget-btn');
 function showForget() { forgetBtn.hidden = !load(KEY_NAME, null) && !load(KEY_NAME_ASKED, false); }
 forgetBtn.addEventListener('click', () => {

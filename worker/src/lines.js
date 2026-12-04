@@ -15,14 +15,14 @@ export const LINES = {
     '[tuts] Mirrors, darling. They are not decorative.',
   ],
   askName: [
-    '[sniffs] And you are…? Speak up, I have not got all day.',
+    '[sniffs] And you are…? Write it down, I have not got all day.',
     '[disdainful] Before we go anywhere. Your name. Clearly, please.',
     '[dry] One likes to know who is driving one. Name?',
     '[sighs] Well? Who are you? Not that it matters. I shall forget it anyway.',
   ],
   noName: [
     '[sniffs] Never mind. I shall call you something. I always do.',
-    '[weary] Mumbling. How very modern. I shall call you whatever I please.',
+    '[weary] Nameless. How very modern. I shall call you whatever I please.',
     '{2} [dry] No name? Splendid. Neither had my second husband, by the end.',
     '[disdainful] Herregud. Anonymous. Like the letters I used to send the Baroness.',
   ],
@@ -75,8 +75,8 @@ export const LINES = {
     '[tuts] This upholstery has seen better days. So, I suspect, have you.',
   ],
   phoneCall: [
-    '[weary] Ottilia af Gräddhjelm. …Gullan. Of course it is. …No, I am in the car. The new chauffeur. …Well, he drives as though the brake pedal owed him money. …No, not handsome. Not unhandsome either. One makes do. …Your face? It looks very rested, darling. Very. …I must go, he is attempting a junction. Kisses.',
-    '[dry] Hello? …Pippa! Herregud, is it gin o\'clock in Surrey already? …I am being driven, in a manner of speaking. …The chauffeur? Dreadful. Earnest. Breathes through the mouth. …No, I do not know his name. Something Swedish. …Ha! Pippa, you are wicked. I shall tell him nothing. Toodle-oo.',
+    '[weary] Ottilia af Gräddhjelm. …Gullan. Of course it is. …No, I am in the car. The new chauffeur. …Well, the creature drives as though the brake pedal owed it money. …Attractive? Not attractive. Not unattractive either. One makes do. …Your face? It looks very rested, darling. Very. …I must go, the chauffeur is attempting a junction. Kisses.',
+    '[dry] Hello? …Pippa! Herregud, is it gin o\'clock in Surrey already? …I am being driven, in a manner of speaking. …The chauffeur? Dreadful. Earnest. Breathes through the mouth. …No, I do not know its name. Something Swedish. …Ha! Pippa, you are wicked. I shall pass on nothing. Toodle-oo.',
     '[sniffs] Yes? …Admiral. …Bridge on Thursday? I may be busy. …With what? With not playing bridge, Sten. …I am in the back of a car with a person who thinks indicators are a rumour. …No, I am perfectly safe. I have my pearls. …Very well. Thursday. But I am not wearing the blue.',
   ],
   verdict: [

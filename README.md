@@ -41,7 +41,7 @@ The app works without the voice too: leave `js/config.js` empty and it just reco
 
 | When | Line from | Why |
 |---|---|---|
-| First drive ever | ready-made (`askName`) | She asks your name; the mic listens once. From then on she calls you something *almost* right. |
+| First tap on Start | ready-made (`askName`) | She asks your name and you type it in (no microphone). From then on she calls you something *almost* right. You may refuse, which she remarks on. |
 | Start | Claude (`greeting`) | Personal, knows your (wrong) name and how many drives you have done. |
 | Hard braking ≥ 0.30 g, hard launch ≥ 0.25 g, hard corner ≥ 0.35 g | ready-made | Must play instantly, so these are prefetched at start. |
 | Style changes (calm ↔ rough over a few minutes) | Claude (`calmer` / `wilder`) | "Oh, suddenly we are careful? Did you spot a policeman?" |
@@ -248,7 +248,7 @@ Tune `SYSTEM_PROMPT`, `WORLD`, `BACKSTORY` and `KINDS` in `worker/src/countess.j
 | 429 `slow down` | Per-IP rate limit; wait a minute. |
 | 429 `daily limit reached` | `DAILY_LIVE_LIMIT` was hit; she falls back to ready-made lines until tomorrow (UTC). |
 | No sound on iPhone | Check the ring/silent switch and the volume. Audio only starts after tapping Start. |
-| She never asks for a name | Speech recognition is missing (some browsers), or she already asked once. Open the *i* and choose *Forget my name*. |
+| She never asks for a name | She only asks once, and only when the voice is set up. Open the *i* and choose *Forget my name* to be asked again. |
 | Changed the voice and still hear the old one | You will not: the voice ID is part of the cache key. Old clips stay in R2 until you delete them in the dashboard. |
 | See what the Worker is doing | `npx wrangler tail` streams its logs live. |
 
@@ -290,7 +290,7 @@ Sensors need HTTPS (or localhost) and a real phone. In the browser console:
 | `js/app.js` | UI, start/stop, wiring |
 | `js/trip.js` | g-forces, events, style changes, trip summary |
 | `js/voice.js` | fetching and playing her lines |
-| `js/name.js` | asking for the name (speech recognition) |
+| `js/name.js` | tidying the typed name |
 | `js/config.js` | the Worker's address |
 | `js/sensors.js`, `lateral.js`, `geo.js`, `rawstore.js` | from [ecodriving](https://github.com/paokarlsson/ecodriving): sensors, mounting-independent g-force, raw data storage |
 | `worker/src/index.js` | the Worker: CORS, rate limits, R2 cache, Claude, ElevenLabs |

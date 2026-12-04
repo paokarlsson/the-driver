@@ -235,6 +235,22 @@ main {
   cursor: pointer;
 }
 
+.name-dlg .sub { margin: -0.6rem 0 1.2rem; font: italic 500 1.05rem var(--serif); color: var(--muted); }
+.name-input {
+  width: 100%;
+  padding: 0.7rem 0.2rem;
+  border: 0;
+  border-bottom: 1px solid var(--gold-lo);
+  background: transparent;
+  color: var(--fg);
+  font: 500 1.6rem var(--serif);
+  text-align: center;
+  outline: none;
+}
+.name-input:focus { border-bottom-color: var(--gold); }
+.name-input::placeholder { color: #5a5146; font-style: italic; }
+.name-hint { min-height: 1.2em; margin: 0.4rem 0 0.6rem; font: italic 0.95rem var(--serif); color: var(--gold); }
+
 .forget-btn {
   display: block;
   margin: 1rem auto 0;
