@@ -235,6 +235,18 @@ main {
   cursor: pointer;
 }
 
+.forget-btn {
+  display: block;
+  margin: 1rem auto 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: 0.75rem var(--sans);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.forget-btn[hidden] { display: none; }
+
 @media (prefers-reduced-motion: reduce) {
   .start-btn, .dial.running .bezel { animation: none; }
 }

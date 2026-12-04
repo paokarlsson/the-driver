@@ -10,7 +10,8 @@ const G = 9.81;
  */
 function drive(plan, opts = {}) {
   const events = [];
-  const trip = new Trip({ onEvent: e => events.push(e), ...opts });
+  const styles = [];
+  const trip = new Trip({ onEvent: e => events.push(e), onStyle: c => styles.push(c.change), ...opts });
   let t = 1000, v = 0, hdg = 0, lat = 59.3, lon = 18.0, nextGps = t;
   const hz = 50, dt = 1 / hz;
   for (const seg of plan) {
@@ -32,7 +33,7 @@ function drive(plan, opts = {}) {
       t += dt;
     }
   }
-  return { trip, events };
+  return { trip, events, styles };
 }
 
 const cruiseWithBends = n => Array.from({ length: n }, (_, i) => ({ dur: 4, a: 0, yaw: i % 2 ? 0.05 : -0.05 }));
@@ -78,4 +79,22 @@ test('nothing is judged while standing still', () => {
   const { events, trip } = drive([{ dur: 20, a: 0, yaw: 0 }]);
   assert.deepEqual(events, []);
   assert.equal(trip.summary().distanceKm, 0);
+});
+
+const hardBrake = () => [{ dur: 2.5, a: -4.5, yaw: 0 }, { dur: 3, a: 4, yaw: 0 }, { dur: 8, a: 0, yaw: 0 }];
+
+test('style changes: calm, then wild, then calm again', () => {
+  const { styles, trip } = drive([
+    { dur: 8, a: 2, yaw: 0 },
+    ...cruiseWithBends(65),               // ~260 s calm
+    ...hardBrake(), ...hardBrake(),       // two hard brakes in a minute
+    ...cruiseWithBends(65),               // calm again
+  ]);
+  assert.deepEqual(styles, ['wilder', 'calmer']);
+  assert.deepEqual(trip.summary().styleChanges, ['wilder', 'calmer']);
+});
+
+test('one hard brake on a calm drive is not a style change', () => {
+  const { styles } = drive([{ dur: 8, a: 2, yaw: 0 }, ...cruiseWithBends(65), ...hardBrake(), ...cruiseWithBends(10)]);
+  assert.deepEqual(styles, []);
 });

@@ -13,6 +13,9 @@ export const THRESH = {
   holdS: 0.5,         // how long the force must last
   cooldownS: 6,       // minimum time between two events of the same kind
   maxGpsAcc: 30,      // m; worse positions are not used for distance
+  wildWindowS: 180,   // ≥ wildEvents events within this window = rough driving
+  wildEvents: 2,
+  calmS: 240,         // this long moving without events = calm driving
 };
 
 /** Gyro axis from GPS course change over one GPS interval (same method as ecodriving). */
@@ -42,11 +45,16 @@ export class Trip {
    * saved = {fwd, fwdR2, axis, axisR2} from an earlier drive (the phone is
    * usually mounted the same way). onEvent(e) gets {type, t, g, kmh}.
    */
-  constructor({ saved = null, onEvent = () => {} } = {}) {
+  constructor({ saved = null, onEvent = () => {}, onStyle = () => {} } = {}) {
     this.meter = new LateralMeter();
     if (saved?.fwd?.length === 3) { this.meter.fwd = saved.fwd; this.meter.fwdR2 = saved.fwdR2; }
     if (saved?.axis?.length === 3) { this.meter.axis = saved.axis; this.meter.axisR2 = saved.axisR2; }
     this.onEvent = onEvent;
+    this.onStyle = onStyle;
+    this.eventTimes = [];       // trip time of each event (s)
+    this.style = null;          // null | 'calm' | 'wild'
+    this.calmSince = 0;         // moving seconds without events
+    this.styleChanges = [];     // 'calmer' | 'wilder'
     this.t0 = null;
     this.tLast = null;
     this.prevGps = null;
@@ -100,6 +108,25 @@ export class Trip {
     }
     this.samples.push(s);
     this.prevGps = o;
+    if (prev) this.checkStyle(s.t, Math.min(Math.max(0, o.t - prev.t), 10), (o.speed ?? 0) >= THRESH.minSpeed);
+  }
+
+  /** Rough or calm over the last few minutes; tells when the style changes. */
+  checkStyle(t, dt, moving) {
+    const recent = this.eventTimes.filter(x => t - x <= THRESH.wildWindowS).length;
+    if (moving) this.calmSince += dt;
+    let next = this.style;
+    if (recent >= THRESH.wildEvents) next = 'wild';
+    else if (this.calmSince >= THRESH.calmS) next = 'calm';
+    if (next !== this.style) {
+      const was = this.style;
+      this.style = next;
+      if (was) {
+        const change = next === 'calm' ? 'calmer' : 'wilder';
+        this.styleChanges.push(change);
+        this.onStyle({ change, t });
+      }
+    }
   }
 
   addMotion(m) {
@@ -136,6 +163,8 @@ export class Trip {
     if (this.hold[type] >= THRESH.holdS && t - this.lastEvent[type] >= THRESH.cooldownS) {
       this.lastEvent[type] = t;
       this.counts[type]++;
+      this.eventTimes.push(this.t0 == null ? 0 : t - this.t0);
+      this.calmSince = 0;
       this.onEvent({ type, t: this.t0 == null ? 0 : t - this.t0, g: Math.round(g * 100) / 100, kmh: Math.round(kmh) });
     }
   }
@@ -161,6 +190,7 @@ export class Trip {
       maxSideG: r2(st.maxSideG),
       jerk: st.jerkN ? r2(st.jerkSum / st.jerkN) : null,
       counts: { ...this.counts },
+      styleChanges: this.styleChanges.slice(),
       sensors: { gps: this.gpsCount, motion: this.motionCount, fwdAxis: !!this.meter.fwd, gyroAxis: !!this.meter.axis },
     };
   }

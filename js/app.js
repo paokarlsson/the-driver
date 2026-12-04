@@ -1,9 +1,10 @@
-// The Driver – Start/Stop dial, sensors and the info dialog.
-// The Countess's voice comes next; for now driving events go to the console
-// and into the trip summary.
+// The Driver – Start/Stop dial, sensors, the Countess's voice and the info dialog.
 import { requestMotionPermission, watchGps, watchMotion, keepAwake } from './sensors.js';
 import { RawRecorder, persistStorage } from './rawstore.js';
 import { Trip } from './trip.js';
+import { Voice } from './voice.js';
+import { voiceUrl } from './config.js';
+import { canListen, listenForName } from './name.js';
 
 const dial = document.getElementById('dial');
 const startBtn = document.getElementById('start-btn');
@@ -16,6 +17,9 @@ const infoDlg = document.getElementById('info');
 
 const KEY_AXES = 'thedriver.axes';
 const KEY_TRIPS = 'thedriver.trips';
+const KEY_NAME = 'thedriver.name';
+const KEY_DRIVES = 'thedriver.drives';   // real drives (≥ 1 km): unlocks her backstory
+const KEY_NAME_ASKED = 'thedriver.nameAsked';
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* full or blocked */ } };
 
@@ -37,6 +41,17 @@ for (let i = 0; i < 60; i++) {
 
 let run = null;   // {startedAt, trip, raw, stops: [], raf, gpsOk, error}
 let busy = false;
+
+// What she last said is shown under the timer for a while.
+let said = null;  // {text, until}
+const voice = new Voice({
+  url: voiceUrl(),
+  onLine: ({ text }) => { said = { text, until: Date.now() + Math.max(5000, text.length * 90) }; if (!run) setStatus(lastTook || '', text); },
+});
+let lastTook = null;
+const EVENT_KINDS = ['hardBrake', 'hardAccel', 'hardCorner'];
+const JAB_MIN_S = 240, JAB_MAX_S = 420;
+const CALL_MIN_S = 600, CALL_MAX_S = 1200;   // her phone rings once, 10–20 driving minutes in
 
 function fmt(ms) {
   const s = Math.floor(ms / 1000);
@@ -71,7 +86,8 @@ function tick() {
   let sub;
   // Some browsers answer the permission question oddly, so judge by whether data arrives.
   const noMotion = ms > 3000 && run.trip.motionCount === 0;
-  if (run.error) sub = run.error;
+  if (said && Date.now() < said.until) sub = said.text;
+  else if (run.error) sub = run.error;
   else if (noMotion) sub = run.motionDenied ? 'Motion sensors not allowed' : 'No motion sensors';
   else if (!run.gpsOk) sub = 'Finding GPS…';
   else sub = `${Math.round(n.kmh)} km/h`;
@@ -81,17 +97,68 @@ function tick() {
 
 function onEvent(e) {
   console.info('[the-driver]', e.type, e);
-  run?.events.push(e);
+  if (!run) return;
+  run.events.push(e);
+  run.lastEventAt = Date.now();
   navigator.vibrate?.(15);
   dial.classList.remove('flash');
   void dial.offsetWidth;   // restart the animation
   dial.classList.add('flash');
+  voice.react(e.type);
+}
+
+function onStyle(c) {
+  console.info('[the-driver] style', c.change);
+  if (!run) return;
+  voice.live(c.change, { ...who(), trip: run.trip.summary() });
+}
+
+/** Once per drive, during a quiet stretch, her phone rings. */
+function checkCall() {
+  if (!run || run.called || !voice.enabled) return;
+  const quiet = Date.now() - (run.lastEventAt || 0) > 45000;
+  if (run.trip.stats.movingS < run.callAt || !quiet || voice.playing || run.trip.v < 3) return;
+  run.called = true;
+  console.info('[the-driver] phone call');
+  voice.live('phoneCall', { ...who(), trip: run.trip.summary() }, { before: () => voice.ring() });
+}
+
+/** Now and then, when nothing has happened for a while, she has a remark. */
+function scheduleJab() {
+  const s = JAB_MIN_S + Math.random() * (JAB_MAX_S - JAB_MIN_S);
+  run.jabTimer = setTimeout(() => {
+    if (!run) return;
+    const quiet = Date.now() - (run.lastEventAt || 0) > 60000;
+    if (quiet && run.trip.v > 3) voice.live('jab', { ...who(), trip: run.trip.summary() });
+    scheduleJab();
+  }, s * 1000);
+}
+
+const tripsBefore = () => Number(load(KEY_DRIVES, 0)) || 0;
+/** Sent with every live line. */
+const who = () => ({ driverName: load(KEY_NAME, null) || undefined, tripsBefore: tripsBefore() });
+
+/** First drive: she asks your name, then greets you (by the wrong one). */
+async function greet() {
+  const ask = voice.enabled && canListen() && !load(KEY_NAME, null) && !load(KEY_NAME_ASKED, false);
+  if (ask) {
+    save(KEY_NAME_ASKED, true);
+    await voice.sayAndWait('askName');
+    if (!run) return;
+    const name = await listenForName();
+    if (!run) return;
+    if (name) { save(KEY_NAME, name); console.info('[the-driver] name heard:', name); }
+    else await voice.sayAndWait('noName');
+    if (!run) return;
+  }
+  voice.live('greeting', who(), { priority: true });
 }
 
 async function start() {
-  // iPhone only allows the motion prompt straight from a tap, so it goes first.
+  // iPhone only allows audio and the motion prompt straight from a tap, so they go first.
+  voice.unlock();
   const perm = await requestMotionPermission();
-  const trip = new Trip({ saved: load(KEY_AXES, null), onEvent });
+  const trip = new Trip({ saved: load(KEY_AXES, null), onEvent, onStyle });
   const logId = `trip-${new Date().toISOString()}`;
   run = { startedAt: Date.now(), trip, raw: new RawRecorder(logId), logId, events: [], stops: [], gpsOk: false, error: null };
   run.motionDenied = perm.motion !== 'granted';
@@ -107,13 +174,23 @@ async function start() {
   label.textContent = 'Stop';
   dial.classList.add('running');
   navigator.vibrate?.(30);
+  said = null;
   tick();
+
+  voice.tripsBefore = tripsBefore();
+  greet();
+  [...EVENT_KINDS, 'calmer', 'wilder', 'jab'].forEach(k => voice.prefetch(k));
+  scheduleJab();
+  run.callAt = CALL_MIN_S + Math.random() * (CALL_MAX_S - CALL_MIN_S);
+  run.callTimer = setInterval(checkCall, 10000);
 }
 
 async function stop() {
   const r = run;
   run = null;
   cancelAnimationFrame(r.raf);
+  clearTimeout(r.jabTimer);
+  clearInterval(r.callTimer);
   r.stops.forEach(f => f());
   const took = fmt(Date.now() - r.startedAt);
   const summary = r.trip.summary();
@@ -129,7 +206,12 @@ async function stop() {
   sweep.style.strokeDasharray = '0 100';
   gdot.style.transform = '';
   navigator.vibrate?.([20, 60, 20]);
+  lastTook = took;
   setStatus(took, summary.distanceKm > 0 ? `${summary.distanceKm} km. Noted.` : 'Noted.');
+  voice.reset();
+  voice.prefetch('verdict');
+  voice.live('verdict', { ...who(), trip: summary }, { priority: true });
+  if (summary.distanceKm >= 1) save(KEY_DRIVES, tripsBefore() + 1);
   await r.raw.close();
 }
 
@@ -140,8 +222,21 @@ startBtn.addEventListener('click', async () => {
   catch (e) { console.error(e); setStatus('', e.message || 'Something went wrong'); }
   finally { busy = false; }
 });
-infoBtn.addEventListener('click', () => infoDlg.showModal());
+const forgetBtn = document.getElementById('forget-btn');
+function showForget() { forgetBtn.hidden = !load(KEY_NAME, null) && !load(KEY_NAME_ASKED, false); }
+forgetBtn.addEventListener('click', () => {
+  localStorage.removeItem(KEY_NAME);
+  localStorage.removeItem(KEY_NAME_ASKED);
+  forgetBtn.textContent = 'Forgotten.';
+  setTimeout(() => { forgetBtn.textContent = 'Forget my name'; showForget(); }, 1500);
+});
+infoBtn.addEventListener('click', () => { showForget(); infoDlg.showModal(); });
 infoDlg.addEventListener('click', (e) => { if (e.target === infoDlg) infoDlg.close(); });
 
 // For the curious colleague with devtools open.
-window.theDriver = { trips: () => load(KEY_TRIPS, []), current: () => run?.trip.summary() };
+window.theDriver = {
+  trips: () => load(KEY_TRIPS, []),
+  current: () => run?.trip.summary(),
+  // For demos: make her phone ring now.
+  call: () => { if (run) { run.callAt = 0; run.called = false; run.lastEventAt = 0; run.trip.meter.v = Math.max(run.trip.meter.v, 5); checkCall(); } },
+};
