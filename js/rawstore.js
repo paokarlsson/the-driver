@@ -64,6 +64,16 @@ export const idbSink = {
       tx.onerror = () => reject(tx.error);
     });
   },
+  /** Alla loggars id (ett per inspelning). */
+  async list() {
+    const db = await openDb();
+    return new Promise((resolve, reject) => {
+      const ids = [];
+      const req = db.transaction(STORE).objectStore(STORE).index('logId').openKeyCursor(null, 'nextunique');
+      req.onsuccess = () => { const c = req.result; if (c) { ids.push(c.key); c.continue(); } else resolve(ids); };
+      req.onerror = () => reject(req.error);
+    });
+  },
 };
 
 const num = x => (x == null || !Number.isFinite(x) ? NaN : x);
@@ -75,14 +85,20 @@ export class RawRecorder {
     this.sink = sink;
     this.t0 = null;
     this.motion = []; this.gps = []; this.compass = []; this.obd = []; this.obdx = [];
+    this.log = [];
+    this.closed = false;
     this.seq = 0;
-    this.counts = { motion: 0, gps: 0, compass: 0, obd: 0, obdx: 0, api: 0 };
+    this.counts = { motion: 0, gps: 0, compass: 0, obd: 0, obdx: 0, api: 0, log: 0 };
     this.pending = Promise.resolve();
     this.error = null;
     this.timer = flushMs ? setInterval(() => this.flush(), flushMs) : null;
   }
 
-  rel(t) { if (this.t0 == null) this.t0 = t; return t - this.t0; }
+  /** Tid sedan första mätvärdet. Nollpunkten (sekunder sedan 1970) sparas så att tiderna går att räkna om. */
+  rel(t) {
+    if (this.t0 == null) { this.t0 = t; this.put({ kind: 'meta', t0: t }); }
+    return t - this.t0;
+  }
 
   /** m från watchMotion: {t, ax, ay, az, gx, gy, gz, rot: {alpha, beta, gamma}} */
   addMotion(m) {
@@ -122,7 +138,18 @@ export class RawRecorder {
     this.put({ kind: 'api', api: kind, at: new Date().toISOString(), data });
   }
 
+  /**
+   * En rad i körjournalen (vad appen bestämde och sa) – sparas som den är.
+   * Efter close() skrivs raden direkt, så att det som händer efter stopp kommer med.
+   */
+  addLog(entry) {
+    this.log.push(entry);
+    this.counts.log++;
+    if (this.closed) this.flush();
+  }
+
   flush() {
+    if (this.log.length) { this.put({ kind: 'log', data: this.log }); this.log = []; }
     if (this.motion.length) { this.put({ kind: 'motion', data: Float32Array.from(this.motion) }); this.motion = []; }
     if (this.gps.length) { this.put({ kind: 'gps', data: Float64Array.from(this.gps) }); this.gps = []; }
     if (this.compass.length) { this.put({ kind: 'compass', data: Float32Array.from(this.compass) }); this.compass = []; }
@@ -139,6 +166,7 @@ export class RawRecorder {
   async close() {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    this.closed = true;
     this.flush();
     await this.pending;
     return { ...this.counts, error: this.error };
@@ -170,6 +198,8 @@ export async function readRaw(logId, { sink = idbSink } = {}) {
   const by = k => all.filter(c => c.kind === k);
   const gpsRows = toRows(by('gps'), GPS_FIELDS.length, 7);
   return {
+    t0: by('meta')[0]?.t0 ?? null,
+    log: by('log').flatMap(c => c.data || []),
     motion: { fields: MOTION_FIELDS, rows: toRows(by('motion'), MOTION_FIELDS.length, 4) },
     gps: { fields: GPS_FIELDS, rows: gpsRows },
     compass: { fields: COMPASS_FIELDS, rows: toRows(by('compass'), COMPASS_FIELDS.length, 2) },
@@ -178,6 +208,11 @@ export async function readRaw(logId, { sink = idbSink } = {}) {
     obdx: { fields: OBDX_FIELDS, rows: toRows(by('obdx'), OBDX_FIELDS.length, 3) },
     api: by('api').map(c => ({ kind: c.api, at: c.at, data: c.data })),
   };
+}
+
+/** Id för alla sparade loggar, nyast först (id:t börjar med starttiden). */
+export async function listRaw({ sink = idbSink } = {}) {
+  try { return (await sink.list()).map(String).sort().reverse(); } catch { return []; }
 }
 
 export async function deleteRaw(logId, { sink = idbSink } = {}) {

@@ -121,12 +121,20 @@ export function watchCompass(onHeading) {
   };
 }
 
-/** Håller skärmen vaken. Skaffar nytt lås när sidan blir synlig igen. */
-export function keepAwake() {
+/**
+ * Håller skärmen vaken. Skaffar nytt lås när sidan blir synlig igen.
+ * onState får 'on', 'released', 'unsupported' eller 'failed: <fel>'.
+ */
+export function keepAwake(onState = () => {}) {
   let lock = null, active = true;
   const acquire = async () => {
-    try { if ('wakeLock' in navigator && active && document.visibilityState === 'visible') lock = await navigator.wakeLock.request('screen'); }
-    catch { /* stöds inte eller nekat */ }
+    if (!('wakeLock' in navigator)) { onState('unsupported'); return; }
+    if (!active || document.visibilityState !== 'visible') return;
+    try {
+      lock = await navigator.wakeLock.request('screen');
+      onState('on');
+      lock.addEventListener?.('release', () => { if (active) onState('released'); });
+    } catch (e) { onState(`failed: ${e?.name || e}`); }
   };
   const onVis = () => { if (document.visibilityState === 'visible') acquire(); };
   document.addEventListener('visibilitychange', onVis);

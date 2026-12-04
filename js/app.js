@@ -1,11 +1,12 @@
 // The Driver – Start/Stop dial, sensors, the Countess's voice and the info dialog.
 import { requestMotionPermission, watchGps, watchMotion, keepAwake } from './sensors.js';
-import { RawRecorder, persistStorage } from './rawstore.js';
+import { RawRecorder, persistStorage, readRaw, listRaw } from './rawstore.js';
 import { Trip } from './trip.js';
 import { Voice } from './voice.js';
 import { voiceUrl } from './config.js';
 import { cleanTypedName } from './name.js';
 import { LimitMap } from './limits.js';
+import { buildExport, toJson, exportFileName, logLabel } from './export.js';
 
 const dial = document.getElementById('dial');
 const startBtn = document.getElementById('start-btn');
@@ -45,14 +46,29 @@ for (let i = 0; i < 60; i++) {
 let run = null;   // {startedAt, trip, raw, stops: [], raf, gpsOk, error}
 let busy = false;
 
+// The drive's journal: what the app decided and what she said, with the time
+// in seconds since Start. It is saved with the raw recording and exported
+// under the i. It stays open after Stop so that the verdict is in it too.
+const VERSION = new URL(import.meta.url).searchParams.get('v') || 'dev';
+let journalOf = null;   // {raw, t0, entries} of the drive in progress or just finished
+function journal(k, data = {}) {
+  if (!journalOf) return;
+  const e = { t: Math.round((Date.now() - journalOf.t0) / 100) / 10, k, ...data };
+  journalOf.entries.push(e);
+  journalOf.raw.addLog(e);
+}
+
 // What she last said is shown under the timer for a while.
 let said = null;  // {text, until}
 const voice = new Voice({
   url: voiceUrl(),
   onLine: ({ text, kind }) => { said = { text, until: Date.now() + Math.max(5000, text.length * 90) }; if (!run) setStatus(text); remember(text, kind); },
+  onLog: e => journal('voice', e),
 });
 const EVENT_KINDS = ['hardBrake', 'hardAccel', 'hardCorner', 'speeding'];
 const JAB_MIN_S = 240, JAB_MAX_S = 420;
+const JAB_RETRY_S = 20;                      // standing still when a remark was due: try again soon
+const BEAT_S = 30;                           // how often the journal notes that the app is alive
 const CALL_MIN_S = 600, CALL_MAX_S = 1200;   // her phone rings once, 10–20 driving minutes in
 
 function fmt(ms) {
@@ -90,6 +106,7 @@ function tick() {
   else if (run.error) text = run.error;
   else if (noMotion) text = run.motionDenied ? 'Motion sensors not allowed' : 'No motion sensors';
   else if (!run.gpsOk) text = 'Finding GPS…';
+  else if (run.screenMayLock) text = 'Keep the screen on. She dozes off when it locks.';
   if (statusEl.textContent !== text) setStatus(text);
   run.raf = requestAnimationFrame(tick);
 }
@@ -98,6 +115,7 @@ function onEvent(e) {
   console.info('[the-driver]', e.type, e);
   if (!run) return;
   run.events.push(e);
+  journal('event', { type: e.type, g: e.g, kmh: e.kmh, limit: e.limit, over: e.over });
   run.lastEventAt = Date.now();
   navigator.vibrate?.(15);
   dial.classList.remove('flash');
@@ -109,6 +127,7 @@ function onEvent(e) {
 function onStyle(c) {
   console.info('[the-driver] style', c.change);
   if (!run) return;
+  journal('style', { change: c.change });
   voice.live(c.change, { ...who(), trip: run.trip.summary() });
 }
 
@@ -119,18 +138,37 @@ function checkCall() {
   if (run.trip.stats.movingS < run.callAt || !quiet || voice.playing || run.trip.v < 3) return;
   run.called = true;
   console.info('[the-driver] phone call');
+  journal('call');
   voice.live('phoneCall', { ...who(), trip: run.trip.summary() }, { before: () => voice.ring() });
 }
 
-/** Now and then, when nothing has happened for a while, she has a remark. */
-function scheduleJab() {
-  const s = JAB_MIN_S + Math.random() * (JAB_MAX_S - JAB_MIN_S);
+/**
+ * Now and then, when nothing has happened for a while, she has a remark.
+ * If the car is standing still just then, she tries again shortly instead of
+ * waiting another few minutes.
+ */
+function scheduleJab(s = JAB_MIN_S + Math.random() * (JAB_MAX_S - JAB_MIN_S)) {
   run.jabTimer = setTimeout(() => {
     if (!run) return;
     const quiet = Date.now() - (run.lastEventAt || 0) > 60000;
-    if (quiet && run.trip.v > 3) voice.live('jab', { ...who(), trip: run.trip.summary() });
-    scheduleJab();
+    const still = run.trip.v <= 3;
+    const skipped = !quiet ? 'recent event' : still ? 'standing still' : voice.playing ? 'talking' : undefined;
+    if (!skipped || skipped !== run.jabSkipped) journal('jab', { skipped });   // a long wait at a standstill is noted once
+    run.jabSkipped = skipped;
+    if (!skipped) voice.live('jab', { ...who(), trip: run.trip.summary() });
+    scheduleJab(quiet && still ? JAB_RETRY_S : undefined);
   }, s * 1000);
+}
+
+/** Every half minute the journal notes how things stand. Missing beats mean the phone had put the app to sleep. */
+function beat() {
+  if (!run) return;
+  const st = run.trip.stats;
+  journal('beat', {
+    kmh: Math.round(run.trip.v * 3.6), movingS: Math.round(st.movingS), km: Math.round(st.distanceM / 100) / 10,
+    gps: run.trip.gpsCount, motion: run.trip.motionCount, limit: run.limit ?? null,
+    style: run.trip.style, talking: voice.playing, page: document.visibilityState,
+  });
 }
 
 const tripsBefore = () => Number(load(KEY_DRIVES, 0)) || 0;
@@ -169,9 +207,16 @@ async function start() {
   const logId = `trip-${new Date().toISOString()}`;
   run = { skippedName: skipNext, startedAt: Date.now(), trip, raw: new RawRecorder(logId), logId, events: [], stops: [], gpsOk: false, error: null };
   run.motionDenied = perm.motion !== 'granted';
+  journalOf = { raw: run.raw, t0: run.startedAt, entries: [] };
+  journal('start', {
+    at: new Date(run.startedAt).toISOString(), version: VERSION, voice: voice.enabled,
+    motionPermission: perm.motion, permissionError: perm.error, page: document.visibilityState,
+    homeScreenApp: isHomeScreenApp(), drivesBefore: tripsBefore(), axesFromEarlier: !!load(KEY_AXES, null),
+  });
 
   run.stops.push(watchGps(
     obs => {
+      if (!run.gpsOk) journal('gps', { what: 'first fix', accuracy: obs.accuracy, speed: obs.speed });
       run.gpsOk = true;
       if (run.error === 'No GPS fix right now') run.error = null;
       run.raw.addGps(obs);
@@ -179,10 +224,24 @@ async function start() {
       trip.setLimit(run.limit);
       trip.addGps(obs);
     },
-    err => { run.error = err.message === 'Platsbehörighet nekades' ? 'Location not allowed' : 'No GPS fix right now'; },
+    err => {
+      const text = err.message === 'Platsbehörighet nekades' ? 'Location not allowed' : 'No GPS fix right now';
+      if (run.error !== text) journal('gps', { what: 'error', error: text });
+      run.error = text;
+    },
   ));
-  run.stops.push(watchMotion(m => { run.raw.addMotion(m); trip.addMotion(m); }));
-  run.stops.push(keepAwake());
+  run.stops.push(watchMotion(m => {
+    if (!trip.motionCount) journal('motion', { what: 'first sample', gyro: !!m.rot });
+    run.raw.addMotion(m);
+    trip.addMotion(m);
+  }));
+  run.stops.push(keepAwake(state => {
+    journal('screenLock', { state });
+    run.screenMayLock = state !== 'on' && state !== 'released';   // a released lock is taken again when the page is back
+  }));
+  const onPage = () => journal('page', { state: document.visibilityState });
+  document.addEventListener('visibilitychange', onPage);
+  run.stops.push(() => document.removeEventListener('visibilitychange', onPage));
   persistStorage();
 
   label.textContent = 'Stop';
@@ -199,6 +258,7 @@ async function start() {
   scheduleJab();
   run.callAt = CALL_MIN_S + Math.random() * (CALL_MAX_S - CALL_MIN_S);
   run.callTimer = setInterval(checkCall, 10000);
+  run.beatTimer = setInterval(beat, BEAT_S * 1000);
 }
 
 async function stop() {
@@ -207,6 +267,7 @@ async function stop() {
   cancelAnimationFrame(r.raf);
   clearTimeout(r.jabTimer);
   clearInterval(r.callTimer);
+  clearInterval(r.beatTimer);
   r.stops.forEach(f => f());
   const took = fmt(Date.now() - r.startedAt);
   const summary = r.trip.summary();
@@ -216,6 +277,7 @@ async function stop() {
   trips.unshift({ id: r.logId, date: new Date(r.startedAt).toISOString(), duration: took, ...summary, events: r.events });
   save(KEY_TRIPS, trips.slice(0, 30));
   console.info('[the-driver] summary', summary);
+  journal('stop', { duration: took, summary });
 
   label.textContent = 'Start';
   dial.classList.remove('running');
@@ -322,11 +384,93 @@ resetBtn.addEventListener('click', () => {
   setTimeout(() => { if (!resetArmed) resetBtn.textContent = 'Start over'; }, 2500);
 });
 
+// Export log: one JSON file per drive with the journal and the raw recordings,
+// handed to the phone's share sheet (or saved as a download where files
+// cannot be shared).
+const logRow = document.getElementById('log-row');
+const logPick = document.getElementById('log-pick');
+const exportBtn = document.getElementById('export-btn');
+let exportBusy = false;
+let exportReady = null;   // a prepared file waiting for one more tap
+const isHomeScreenApp = () => !!(navigator.standalone || window.matchMedia?.('(display-mode: standalone)').matches);
+
+function resetExport(text = 'Export log') {
+  exportReady = null;
+  exportBtn.textContent = text;
+}
+
+/** Lists the recorded drives, newest first. Drives that were never stopped are listed too. */
+async function fillLogs() {
+  logRow.hidden = true;
+  if (run) return;
+  const ids = (await listRaw()).slice(0, 15);
+  const trips = load(KEY_TRIPS, []);
+  logPick.replaceChildren(...ids.map(id => new Option(logLabel(id, trips.find(t => t.id === id)), id)));
+  logRow.hidden = !ids.length;
+}
+
+async function prepareExport(id) {
+  const raw = await readRaw(id);
+  const doc = buildExport({
+    id, raw,
+    trip: load(KEY_TRIPS, []).find(t => t.id === id) || null,
+    env: { version: VERSION, userAgent: navigator.userAgent, homeScreenApp: isHomeScreenApp(), voice: voice.enabled },
+  });
+  return new File([toJson(doc)], exportFileName(id), { type: 'application/json' });
+}
+
+function download(file) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file);
+  a.download = file.name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+
+/** Share sheet where the phone can share files, otherwise a download. */
+async function deliver(file, secondTap) {
+  if (navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: file.name });
+      resetExport('Exported');
+      return;
+    } catch (e) {
+      if (e.name === 'AbortError') { resetExport(); return; }   // the share sheet was closed
+      // Reading a long drive can take longer than the phone accepts between tap and share
+      if (e.name === 'NotAllowedError' && !secondTap) {
+        exportReady = file;
+        exportBtn.textContent = `Ready (${(file.size / 1e6).toFixed(1)} MB). Tap to share.`;
+        return;
+      }
+    }
+  }
+  download(file);
+  resetExport('Saved to downloads');
+}
+
+exportBtn.addEventListener('click', async () => {
+  if (exportBusy || !logPick.value) return;
+  exportBusy = true;
+  try {
+    if (exportReady) { await deliver(exportReady, true); return; }
+    exportBtn.textContent = 'Preparing…';
+    await deliver(await prepareExport(logPick.value), false);
+  } catch (e) {
+    console.error(e);
+    resetExport('Could not export');
+  } finally { exportBusy = false; }
+});
+logPick.addEventListener('change', () => resetExport());
+
 infoBtn.addEventListener('click', () => {
   infoName.value = load(KEY_NAME, '') || '';
   infoNameHint.textContent = '';
   disarmReset();
   resetBtn.hidden = !!run;
+  resetExport();
+  fillLogs().catch(() => { logRow.hidden = true; });
   infoDlg.showModal();
 });
 infoDlg.addEventListener('click', (e) => { if (e.target === infoDlg) infoDlg.close(); });
@@ -335,6 +479,8 @@ infoDlg.addEventListener('click', (e) => { if (e.target === infoDlg) infoDlg.clo
 window.theDriver = {
   trips: () => load(KEY_TRIPS, []),
   current: () => run && { ...run.trip.summary(), limitNow: run.limit },
+  // The journal of the drive in progress, or of the last one.
+  log: () => journalOf?.entries.slice() ?? [],
   // For demos: make her phone ring now.
   call: () => { if (run) { run.callAt = 0; run.called = false; run.lastEventAt = 0; run.trip.meter.v = Math.max(run.trip.meter.v, 5); checkCall(); } },
 };
