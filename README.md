@@ -8,6 +8,7 @@ A slim web app that captures your driving style with nothing but your phone's GP
 - **Worker:** a small Cloudflare Worker (`worker/`). It does two jobs:
   - **Voice:** it holds the Claude and ElevenLabs keys, writes her lines with Claude, speaks them with ElevenLabs (Eleven v4) and caches the audio in R2.
   - **Speed limits:** it fetches speed limits from OpenStreetMap (Overpass) and caches them in R2 per map tile.
+  - **Keys for the sibling apps:** [svengelska](https://github.com/paokarlsson/svengelska) and [italiano](https://github.com/paokarlsson/italiano) send their Claude, ElevenLabs and Gemini requests through it, so nobody has to paste a key into those apps. See [Lending the keys to svengelska and italiano](#lending-the-keys-to-svengelska-and-italiano).
 
 The app works without the Worker too: leave `js/config.js` empty and it just records your drive in silence, without speed limits.
 
@@ -222,6 +223,31 @@ To try another Worker without committing, open the app once with `?voice=https:/
 - **Different voices per app:** add an app → voice map in `wrangler.toml`, for example `VOICES = "{\"bromsfri\": \"another-voice-id\"}"`.
 - **Allowing another site:** add its address to `ALLOWED_ORIGINS`, comma-separated.
 
+### Lending the keys to svengelska and italiano
+
+The two sibling apps keep their own prompts and build their requests exactly as they would for Anthropic, ElevenLabs and Google. They send them to this Worker instead, and it adds the key and forwards them (`worker/src/proxy.js`):
+
+| Route | Goes to | Notes |
+|---|---|---|
+| `POST /claude/<app>/v1/messages` | Anthropic | Streamed answers pass straight through. |
+| `GET /tts/<app>/v1/voices`, `/v1/models` | ElevenLabs | So the app can pick voices. The account's usage is not exposed. |
+| `POST /tts/<app>/v1/text-to-speech/<voice>` | ElevenLabs | Cached in R2: the same words in the same voice are read once, for everybody. |
+| `POST /gemini/<app>/v1beta/models/<model>:generateContent` | Google | italiano's book covers. |
+
+This is a different kind of route from `/bank` and `/live`. There the prompt is written in the Worker, so the worst a stranger can get is one of her lines. Here the Worker forwards whatever a browser on an allowed origin sends, and `curl` can pretend to be that browser. What limits the damage is in `worker/src/apps.js`:
+
+- **Only listed apps**, each with the models it actually uses and the largest answer it asks for. Tools, fast mode and other fields that cost extra are refused.
+- **A daily budget per app, in dollars:** $2 for svengelska and $4 for italiano. Claude is counted from the token usage in each answer, speech per character, images at a flat rate. When it is used up the app gets 429 until midnight UTC and says so on screen.
+- **Per-IP rate limits:** 20 Claude or image requests and 120 new speech clips a minute.
+
+To turn it on:
+
+1. Gemini needs one more secret, and only if italiano should draw covers: `npx wrangler secret put GEMINI_API_KEY`.
+2. `npx wrangler deploy`.
+3. `curl -s -H "Origin: $ORIGIN" $URL/health` now also shows `geminiKey`, `proxyRateLimit`, and under `apps` what each app has spent today against its budget.
+
+To change a budget or the allowed models, edit `worker/src/apps.js` and deploy. Anyone who puts their own key into one of the apps goes straight to the provider and does not touch the Worker or its budget.
+
 ---
 
 ## Trying the prompt
@@ -256,7 +282,8 @@ Tune `SYSTEM_PROMPT`, `WORLD`, `BACKSTORY` and `KINDS` in `worker/src/countess.j
 - **Origin check:** the Worker only answers browsers on `ALLOWED_ORIGINS`.
 - **Rate limit:** each IP gets at most 6 live lines a minute.
 - **`DAILY_LIVE_LIMIT`:** caps Claude-written lines per day across everybody (default 300).
-- **Spend limits:** set them in the Anthropic and ElevenLabs consoles as a final backstop.
+- **Daily budgets for the sibling apps:** svengelska and italiano each have a dollar budget per day; see [Lending the keys](#lending-the-keys-to-svengelska-and-italiano).
+- **Spend limits:** set them in the Anthropic, ElevenLabs and Google consoles as a final backstop. With the sibling apps on the same keys, this matters more than before.
 
 ---
 
@@ -299,6 +326,8 @@ Drives recorded before the journal existed export with an empty `log`; the `over
 | 502 with `ElevenLabs 404` or `voice_not_found` | Wrong `VOICE_ID`. |
 | 502 with `Claude 401` / `Claude 404` | Wrong Anthropic key, or a model name your account cannot use. Check `CLAUDE_MODEL`. |
 | 429 `slow down` | Per-IP rate limit; wait a minute. |
+| svengelska or italiano says the daily budget is used up | The app's budget in `worker/src/apps.js` was reached; `/health` shows the spend under `apps`. It opens again at midnight UTC. Raise `dailyUsd` and deploy, or put your own key into the app. |
+| svengelska or italiano gets 400 `model not allowed` or `field not allowed here` | The app asks for something outside its entry in `worker/src/apps.js`. Add the model or raise `maxTokens` there and deploy. |
 | 429 `daily limit reached` | `DAILY_LIVE_LIMIT` was hit; she falls back to ready-made lines until tomorrow (UTC). |
 | No sound on iPhone | Check the ring/silent switch and the volume. Audio only starts after tapping Start. |
 | She never asks for a name | She only asks once, before the first drive, and only when the voice is set up. Change or clear the name under the *i*. |
@@ -329,7 +358,7 @@ python3 -m http.server 8080   # serve the app on http://localhost:8080
 2. Run `cd worker && npx wrangler dev`.
 3. Open `http://localhost:8080/?voice=http://localhost:8787`.
 
-The local Worker uses a local R2 and the real APIs. `ANTHROPIC_URL`, `ELEVENLABS_URL` and `OVERPASS_URL` can point it at fakes.
+The local Worker uses a local R2 and the real APIs. `ANTHROPIC_URL`, `ELEVENLABS_URL`, `GEMINI_URL` and `OVERPASS_URL` can point it at fakes.
 
 Sensors need HTTPS (or localhost) and a real phone. In the browser console:
 
@@ -353,5 +382,7 @@ Sensors need HTTPS (or localhost) and a real phone. In the browser console:
 | `worker/src/index.js` | the Worker: CORS, rate limits, R2 cache, Claude, ElevenLabs |
 | `worker/src/countess.js` | persona, world, backstory, prompt building and output cleanup |
 | `worker/src/limits.js` | speed limits: Overpass query, `maxspeed` parsing, compact tiles, R2 cache |
+| `worker/src/proxy.js` | pass-through routes for svengelska and italiano: checks, forwarding, speech cache, daily budget |
+| `worker/src/apps.js` | which apps may use the pass-through, with their models and budgets |
 | `worker/src/lines.js` | ready-made lines |
 | `worker/scripts/try-prompts.mjs` | try the prompt against the real APIs |

@@ -25,6 +25,18 @@ name = "LIMITS_LIMIT"
 namespace_id = "7303"
 simple = { limit = 30, period = 60 }
 
+# The pass-through routes for the sibling apps (src/proxy.js): Claude and
+# Gemini requests, and speech that is not already in the cache.
+[[ratelimits]]
+name = "AI_LIMIT"
+namespace_id = "7304"
+simple = { limit = 20, period = 60 }
+
+[[ratelimits]]
+name = "TTS_LIMIT"
+namespace_id = "7305"
+simple = { limit = 120, period = 60 }
+
 [vars]
 # Where the app is served from. Comma-separated, no trailing slash.
 ALLOWED_ORIGINS = "https://paokarlsson.github.io"
@@ -39,3 +51,5 @@ DAILY_LIVE_LIMIT = "300"
 # Secrets (never put them here):
 #   npx wrangler secret put ANTHROPIC_API_KEY
 #   npx wrangler secret put ELEVENLABS_API_KEY
+#   npx wrangler secret put GEMINI_API_KEY      (only for italiano's covers)
+# The sibling apps' models and daily budgets are in src/apps.js.

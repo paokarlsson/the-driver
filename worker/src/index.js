@@ -7,11 +7,17 @@
 //   GET  /limits?tile=I_J                            speed limits for one ~1 km map tile (JSON)
 //   GET  /health                                     configuration check, no secrets
 //
+// Plus pass-through routes for the sibling apps, which keep their own prompts
+// and only borrow the keys: /claude/<app>/…, /tts/<app>/…, /gemini/<app>/…
+// See proxy.js and apps.js.
+//
 // Several apps can share one Worker and one bucket: audio is stored under
 // <app>/<voice>/<model>/<hash>.mp3.
 import { LINES, BANK_KINDS, pickLine } from './lines.js';
 import { LIVE_KINDS, buildRequest, cleanLine } from './countess.js';
 import { parseTile, getTile } from './limits.js';
+import { proxyRoute, proxy, spentToday } from './proxy.js';
+import { APPS } from './apps.js';
 
 const DEFAULTS = {
   ANTHROPIC_URL: 'https://api.anthropic.com',
@@ -29,19 +35,31 @@ export default {
     const origin = request.headers.get('Origin');
     const cors = corsHeaders(origin, env);
     if (request.method === 'OPTIONS') {
-      return new Response(null, { status: cors ? 204 : 403, headers: cors || {} });
+      if (!cors) return new Response(null, { status: 403 });
+      // Anthropic's SDK sends a dozen headers of its own. The origin is already
+      // checked, so whatever headers its page asks to send are allowed.
+      const asked = request.headers.get('Access-Control-Request-Headers');
+      return new Response(null, { status: 204, headers: { ...cors, ...(asked ? { 'Access-Control-Allow-Headers': asked } : {}) } });
     }
     const url = new URL(request.url);
+    const route = proxyRoute(url.pathname);
+    if (route) {
+      if (!cors) return json({ error: 'origin not allowed' }, 403);
+      return proxy(route, request, url, env, ctx, cors);
+    }
     try {
       if (url.pathname === '/health' && request.method === 'GET') {
         return json({
           ok: true,
           anthropicKey: !!env.ANTHROPIC_API_KEY,
           elevenlabsKey: !!env.ELEVENLABS_API_KEY,
+          geminiKey: !!env.GEMINI_API_KEY,
           voice: !!voiceFor(env, 'the-driver'),
           cache: !!env.VOICE_CACHE,
           rateLimit: !!env.LIVE_LIMIT,
           limitsRateLimit: !!env.LIMITS_LIMIT,
+          proxyRateLimit: !!env.AI_LIMIT && !!env.TTS_LIMIT,
+          apps: await appSpend(env),
           claudeModel: cfg(env, 'CLAUDE_MODEL'),
           ttsModel: cfg(env, 'TTS_MODEL'),
           originAllowed: !!cors,
@@ -114,10 +132,19 @@ function corsHeaders(origin, env) {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type',
-    'Access-Control-Expose-Headers': 'X-Line, X-Line-Id, X-Source',
+    'Access-Control-Expose-Headers': 'X-Line, X-Line-Id, X-Source, X-Should-Retry, Retry-After, Request-Id',
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin',
   };
+}
+
+/** Each pass-through app's spend today against its daily budget, in dollars. */
+async function appSpend(env) {
+  const out = {};
+  for (const [name, app] of Object.entries(APPS)) {
+    out[name] = { spentUsd: env.VOICE_CACHE ? Math.round((await spentToday(env, name)) * 100) / 100 : null, dailyUsd: app.dailyUsd };
+  }
+  return out;
 }
 
 function json(obj, status = 200, cors = null) {
