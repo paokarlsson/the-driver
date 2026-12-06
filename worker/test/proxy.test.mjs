@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../src/index.js';
 import { APPS } from '../src/apps.js';
-import { claudeCost, claudeProblem, proxyRoute, spentToday, streamUsage } from '../src/proxy.js';
+import { claudeCost, claudeProblem, proxyRoute, spentToday, streamUsage, uploadedToday } from '../src/proxy.js';
 import { FakeR2, fakeLimiter } from './helpers.mjs';
 
 const ORIGIN = 'https://paokarlsson.github.io';
@@ -52,7 +52,7 @@ function upstreams({ claude = () => Response.json({ model: 'claude-haiku-5-5', c
   return calls;
 }
 
-test('routes: only the three services, with an app name', () => {
+test('routes: only the four services, with an app name', () => {
   assert.deepEqual(proxyRoute('/claude/svengelska/v1/messages'), { service: 'claude', app: 'svengelska', rest: '/v1/messages' });
   assert.equal(proxyRoute('/live'), null);
   assert.equal(proxyRoute('/claude/svengelska'), null);
@@ -162,7 +162,7 @@ test('the daily budget closes an app until tomorrow, and only that app', async (
     assert.equal((await speech.json()).detail.status, 'budget_error');
     assert.equal((await worker.fetch(send('/claude/italiano/v1/messages', { body: ask() }), e)).status, 200);
     const health = await (await worker.fetch(send('/health', { method: 'GET' }), e)).json();
-    assert.deepEqual(health.apps.svengelska, { spentUsd: 2.4, dailyUsd: 2 });
+    assert.deepEqual(health.apps.svengelska, { spentUsd: 2.4, dailyUsd: 2, uploadedMb: 0 });
     assert.equal(health.geminiKey, true);
   } finally { calls.restore(); }
 });
@@ -234,6 +234,93 @@ test('speech: voices are listed, bad requests and upstream errors are passed bac
     assert.equal(await spentToday(e, 'italiano'), 0);
     assert.equal(e.VOICE_CACHE.store.size, 0, 'a failed reading is not cached');
   } finally { calls.restore(); }
+});
+
+const MP3 = new Uint8Array([0x49, 0x44, 0x33, 4, 0, 0, 1, 2, 3]);
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 1]);
+const put = (path, bytes, headers = {}) => new Request(`https://w.example${path}`, { method: 'PUT', headers: { Origin: ORIGIN, ...headers }, body: bytes });
+
+test('uploads: a clip the app already has fills the cache, and the request for it is then free', async () => {
+  const calls = upstreams();
+  try {
+    const e = env();
+    const text = 'Il gatto è sul tavolo.';
+    const up = await worker.fetch(put('/tts/italiano/v1/clips/voiceA?model_id=eleven_v3&output_format=mp3_44100_64', MP3, { 'X-Clip-Text': encodeURIComponent(text) }), e);
+    assert.equal(up.status, 201);
+    assert.deepEqual(await up.json(), { stored: true });
+    assert.equal(up.headers.get('Access-Control-Allow-Origin'), ORIGIN);
+    assert.equal(await uploadedToday(e, 'italiano'), MP3.byteLength);
+
+    const say = await worker.fetch(send('/tts/italiano/v1/text-to-speech/voiceA?output_format=mp3_44100_64', { body: { text, model_id: 'eleven_v3', language_code: 'it' } }), e);
+    assert.equal(say.headers.get('X-Source'), 'cache');
+    assert.deepEqual(new Uint8Array(await say.arrayBuffer()), MP3);
+    assert.equal(calls.length, 0, 'ElevenLabs is never asked');
+    assert.equal(await spentToday(e, 'italiano'), 0);
+
+    // Uploads fill gaps; they never replace a clip that is there.
+    const again = await worker.fetch(put('/tts/italiano/v1/clips/voiceA?model_id=eleven_v3&output_format=mp3_44100_64', new Uint8Array([0xff, 0xfb, 9]), { 'X-Clip-Text': encodeURIComponent(text) }), e);
+    assert.equal(again.status, 200);
+    assert.deepEqual(await again.json(), { stored: false });
+  } finally { calls.restore(); }
+});
+
+test('uploads: only mp3, with its text, within the size and the daily allowance', async () => {
+  const e = env();
+  const clip = (bytes, headers = { 'X-Clip-Text': 'hello' }, query = '?model_id=eleven_v3&output_format=mp3_44100_64') =>
+    worker.fetch(put(`/tts/svengelska/v1/clips/voiceA${query}`, bytes, headers), e).then(r => r.status);
+  assert.equal(await clip(PNG), 415);
+  assert.equal(await clip(MP3, {}), 400);
+  assert.equal(await clip(MP3, { 'X-Clip-Text': '%E0%A4%A' }), 400);
+  assert.equal(await clip(MP3, undefined, '?model_id=../x'), 400);
+  assert.equal(await clip(MP3, undefined, '?model_id=eleven_v3&output_format=pcm_16000'), 400);
+  assert.equal(await clip(new Uint8Array(4 * 1024 * 1024 + 1).fill(0xff)), 413);
+  assert.equal(await clip(new Uint8Array()), 400);
+  assert.equal((await worker.fetch(put('/tts/nope/v1/clips/voiceA?model_id=m', MP3, { 'X-Clip-Text': 'x' }), e)).status, 404);
+  assert.equal((await worker.fetch(put('/tts/svengelska/v1/clips/voiceA?model_id=m', MP3, { 'X-Clip-Text': 'x', Origin: 'https://evil.example' }), e)).status, 403);
+  assert.equal(e.VOICE_CACHE.store.size, 0);
+
+  e.VOICE_CACHE.store.set(`_meta/upload/svengelska/${new Date().toISOString().slice(0, 10)}`, String(300 * 1024 * 1024));
+  assert.equal(await clip(MP3), 429);
+  e.UPLOAD_LIMIT = fakeLimiter(0);
+  assert.equal(await clip(MP3, { 'X-Clip-Text': 'other' }), 429);
+});
+
+test('files: italiano keeps its covers, a new one replaces the old, other kinds and apps are refused', async () => {
+  const e = env();
+  const cover = (bytes, type = 'image/png', path = '/files/italiano/covers/book-1') => worker.fetch(put(path, bytes, { 'Content-Type': type }), e);
+  assert.equal((await cover(PNG)).status, 201);
+  const got = await worker.fetch(send('/files/italiano/covers/book-1', { method: 'GET' }), e);
+  assert.equal(got.status, 200);
+  assert.equal(got.headers.get('Content-Type'), 'image/png');
+  assert.deepEqual(new Uint8Array(await got.arrayBuffer()), PNG);
+
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1]);
+  assert.equal((await cover(jpeg, 'image/jpeg')).status, 201);
+  const now = await worker.fetch(send('/files/italiano/covers/book-1', { method: 'GET' }), e);
+  assert.equal(now.headers.get('Content-Type'), 'image/jpeg');
+
+  assert.equal((await cover(PNG, 'image/jpeg')).status, 415, 'the bytes must be what the type says');
+  assert.equal((await cover(MP3, 'audio/mpeg')).status, 415);
+  assert.equal((await cover(PNG, 'image/png', '/files/italiano/texts/book-1')).status, 404);
+  assert.equal((await cover(PNG, 'image/png', '/files/svengelska/covers/book-1')).status, 404);
+  assert.equal((await cover(PNG, 'image/png', '/files/italiano/covers/../x')).status, 404);
+  assert.equal((await worker.fetch(send('/files/italiano/covers/missing', { method: 'GET' }), e)).status, 404);
+});
+
+test('the preflight allows PUT and the clip text header', async () => {
+  const res = await worker.fetch(new Request('https://w.example/tts/svengelska/v1/clips/voiceA', {
+    method: 'OPTIONS',
+    headers: { Origin: ORIGIN, 'Access-Control-Request-Method': 'PUT', 'Access-Control-Request-Headers': 'x-clip-text' },
+  }), env());
+  assert.equal(res.status, 204);
+  assert.match(res.headers.get('Access-Control-Allow-Methods'), /PUT/);
+  assert.equal(res.headers.get('Access-Control-Allow-Headers'), 'x-clip-text');
+});
+
+test('speech: fields that would change the sound are refused, so a cached clip always fits', async () => {
+  const e = env();
+  const res = await worker.fetch(send('/tts/svengelska/v1/text-to-speech/voiceA', { body: { text: 'hi', model_id: 'eleven_v3', voice_settings: { speed: 2 } } }), e);
+  assert.equal(res.status, 400);
 });
 
 test('images: only for apps and models that are listed, one flat charge each', async () => {

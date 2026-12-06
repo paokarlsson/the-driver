@@ -16,7 +16,7 @@
 import { LINES, BANK_KINDS, pickLine } from './lines.js';
 import { LIVE_KINDS, buildRequest, cleanLine } from './countess.js';
 import { parseTile, getTile } from './limits.js';
-import { proxyRoute, proxy, spentToday } from './proxy.js';
+import { proxyRoute, proxy, spentToday, uploadedToday } from './proxy.js';
 import { APPS } from './apps.js';
 
 const DEFAULTS = {
@@ -130,7 +130,7 @@ function corsHeaders(origin, env) {
   if (!allowed.includes(origin) && !local) return null;
   return {
     'Access-Control-Allow-Origin': origin,
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type',
     'Access-Control-Expose-Headers': 'X-Line, X-Line-Id, X-Source, X-Should-Retry, Retry-After, Request-Id',
     'Access-Control-Max-Age': '86400',
@@ -138,11 +138,15 @@ function corsHeaders(origin, env) {
   };
 }
 
-/** Each pass-through app's spend today against its daily budget, in dollars. */
+/** Each pass-through app's spend today against its daily budget, in dollars, and what it uploaded. */
 async function appSpend(env) {
   const out = {};
   for (const [name, app] of Object.entries(APPS)) {
-    out[name] = { spentUsd: env.VOICE_CACHE ? Math.round((await spentToday(env, name)) * 100) / 100 : null, dailyUsd: app.dailyUsd };
+    out[name] = {
+      spentUsd: env.VOICE_CACHE ? Math.round((await spentToday(env, name)) * 100) / 100 : null,
+      dailyUsd: app.dailyUsd,
+      uploadedMb: env.VOICE_CACHE ? Math.round((await uploadedToday(env, name)) / 1e4) / 100 : null,
+    };
   }
   return out;
 }

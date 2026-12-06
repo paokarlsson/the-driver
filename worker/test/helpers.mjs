@@ -6,9 +6,20 @@ export class FakeR2 {
   async get(key) {
     if (!this.store.has(key)) return null;
     const v = this.store.get(key);
-    return { arrayBuffer: async () => (typeof v === 'string' ? new TextEncoder().encode(v).buffer : v), text: async () => (typeof v === 'string' ? v : new TextDecoder().decode(v)) };
+    const bytes = () => (typeof v === 'string' ? new TextEncoder().encode(v) : new Uint8Array(v));
+    return {
+      arrayBuffer: async () => bytes().slice().buffer,
+      text: async () => new TextDecoder().decode(bytes()),
+      get body() { return new Response(bytes()).body; },
+      httpMetadata: this.meta?.get(key),
+    };
   }
-  async put(key, v) { this.puts++; this.store.set(key, v); }
+  async head(key) { return this.store.has(key) ? { key } : null; }
+  async put(key, v, opts = {}) {
+    this.puts++;
+    this.store.set(key, v);
+    (this.meta ??= new Map()).set(key, opts.httpMetadata);
+  }
 }
 
 export const fakeLimiter = (n = Infinity) => {

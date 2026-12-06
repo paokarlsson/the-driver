@@ -233,20 +233,23 @@ The two sibling apps keep their own prompts and build their requests exactly as 
 | `GET /tts/<app>/v1/voices`, `/v1/models` | ElevenLabs | So the app can pick voices. The account's usage is not exposed. |
 | `POST /tts/<app>/v1/text-to-speech/<voice>` | ElevenLabs | Cached in R2: the same words in the same voice are read once, for everybody. |
 | `POST /gemini/<app>/v1beta/models/<model>:generateContent` | Google | italiano's book covers. |
+| `PUT /tts/<app>/v1/clips/<voice>?model_id=&output_format=` | R2 | A clip the app already has (text in `X-Clip-Text`, URI-encoded) goes into the speech cache under the key a reading would get, so the next request for it is a free hit. Never replaces a clip that is there. |
+| `PUT` / `GET /files/<app>/<kind>/<id>` | R2 | The app's own files; only kinds listed in `apps.js` (italiano: `covers`). PNG, JPEG or WebP, checked against the bytes. A new PUT replaces the old file. |
 
 This is a different kind of route from `/bank` and `/live`. There the prompt is written in the Worker, so the worst a stranger can get is one of her lines. Here the Worker forwards whatever a browser on an allowed origin sends, and `curl` can pretend to be that browser. What limits the damage is in `worker/src/apps.js`:
 
 - **Only listed apps**, each with the models it actually uses and the largest answer it asks for. Tools, fast mode and other fields that cost extra are refused.
 - **A daily budget per app, in dollars:** $2 for svengelska and $4 for italiano. Claude is counted from the token usage in each answer, speech per character, images at a flat rate. When it is used up the app gets 429 until midnight UTC and says so on screen.
-- **Per-IP rate limits:** 20 Claude or image requests and 120 new speech clips a minute.
+- **Per-IP rate limits:** 20 Claude or image requests and 120 new speech clips a minute, and 300 uploads a minute.
+- **Uploads** are mp3 up to 4 MB or images up to 6 MB, and at most 300 MB per app per day. A speech request may carry only `text`, `model_id` and `language_code`, so a cached or uploaded clip always fits the request that finds it.
 
 To turn it on:
 
 1. Gemini needs one more secret, and only if italiano should draw covers: `npx wrangler secret put GEMINI_API_KEY`.
 2. `npx wrangler deploy`.
-3. `curl -s -H "Origin: $ORIGIN" $URL/health` now also shows `geminiKey`, `proxyRateLimit`, and under `apps` what each app has spent today against its budget.
+3. `curl -s -H "Origin: $ORIGIN" $URL/health` now also shows `geminiKey`, `proxyRateLimit`, and under `apps` what each app has spent and uploaded today.
 
-To change a budget or the allowed models, edit `worker/src/apps.js` and deploy. Anyone who puts their own key into one of the apps goes straight to the provider and does not touch the Worker or its budget.
+To change a budget or the allowed models, edit `worker/src/apps.js` and deploy. The apps have no keys of their own any more: everything goes through the Worker.
 
 ---
 
@@ -326,7 +329,7 @@ Drives recorded before the journal existed export with an empty `log`; the `over
 | 502 with `ElevenLabs 404` or `voice_not_found` | Wrong `VOICE_ID`. |
 | 502 with `Claude 401` / `Claude 404` | Wrong Anthropic key, or a model name your account cannot use. Check `CLAUDE_MODEL`. |
 | 429 `slow down` | Per-IP rate limit; wait a minute. |
-| svengelska or italiano says the daily budget is used up | The app's budget in `worker/src/apps.js` was reached; `/health` shows the spend under `apps`. It opens again at midnight UTC. Raise `dailyUsd` and deploy, or put your own key into the app. |
+| svengelska or italiano says the daily budget is used up | The app's budget in `worker/src/apps.js` was reached; `/health` shows the spend under `apps`. It opens again at midnight UTC. Raise `dailyUsd` and deploy. |
 | svengelska or italiano gets 400 `model not allowed` or `field not allowed here` | The app asks for something outside its entry in `worker/src/apps.js`. Add the model or raise `maxTokens` there and deploy. |
 | 429 `daily limit reached` | `DAILY_LIVE_LIMIT` was hit; she falls back to ready-made lines until tomorrow (UTC). |
 | No sound on iPhone | Check the ring/silent switch and the volume. Audio only starts after tapping Start. |

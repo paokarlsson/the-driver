@@ -6,16 +6,18 @@
 //   POST /claude/<app>/v1/messages                              Anthropic
 //   GET  /tts/<app>/v1/voices  and  /v1/models                  ElevenLabs
 //   POST /tts/<app>/v1/text-to-speech/<voice>                   ElevenLabs, cached in R2
+//   PUT  /tts/<app>/v1/clips/<voice>?model_id=&output_format=   a clip read elsewhere, into that cache
 //   POST /gemini/<app>/v1beta/models/<model>:generateContent    Google
+//   PUT  /files/<app>/<kind>/<id>   and   GET the same           the app's own files (covers) in R2
 //
 // Answers and errors keep each provider's own shape, so the apps' existing
 // handling of them works unchanged. The prompts stay in the apps: unlike
 // /live, where the Countess's prompt is written here, these routes forward
 // whatever a browser on an allowed origin sends. The ceilings and the budget
 // are what limit the damage.
-import { APPS, CLAUDE_PRICES, UNKNOWN_CLAUDE_PRICE, TTS_USD_PER_1000_CHARS, IMAGE_USD, TTS_MAX_CHARS } from './apps.js';
+import { APPS, CLAUDE_PRICES, UNKNOWN_CLAUDE_PRICE, TTS_USD_PER_1000_CHARS, IMAGE_USD, TTS_MAX_CHARS, UPLOAD_MAX_BYTES, UPLOAD_DAILY_BYTES } from './apps.js';
 
-const ROUTE = /^\/(claude|tts|gemini)\/([a-z0-9][a-z0-9-]{0,39})(\/.*)$/;
+const ROUTE = /^\/(claude|tts|gemini|files)\/([a-z0-9][a-z0-9-]{0,39})(\/.*)$/;
 
 const UPSTREAM = {
   claude: ['ANTHROPIC_URL', 'https://api.anthropic.com'],
@@ -47,6 +49,7 @@ export async function proxy(route, request, url, env, ctx, cors) {
   try {
     if (route.service === 'claude') return await claude(call);
     if (route.service === 'tts') return await tts(call);
+    if (route.service === 'files') return await files(call);
     return await gemini(call);
   } catch (e) {
     return fail(e.status || 502, e.message || 'failed');
@@ -159,6 +162,9 @@ async function tts({ route, request, url, env, ctx, cors, app, fail, ip }) {
     return new Response(res.body, { status: res.status, headers: out });
   }
 
+  const upload = /^\/v1\/clips\/([A-Za-z0-9]{1,64})$/.exec(route.rest)?.[1];
+  if (request.method === 'PUT' && upload) return putClip(upload, { route, request, url, env, cors, fail, ip });
+
   const voice = /^\/v1\/text-to-speech\/([A-Za-z0-9]{1,64})$/.exec(route.rest)?.[1];
   if (request.method !== 'POST' || !voice) return fail(404, 'not found');
   const format = url.searchParams.get('output_format') || 'mp3_44100_128';
@@ -169,9 +175,12 @@ async function tts({ route, request, url, env, ctx, cors, app, fail, ip }) {
   if (!body || typeof body.text !== 'string' || !body.text || typeof body.model_id !== 'string') return fail(400, 'text and model_id are required');
   if (body.text.length > TTS_MAX_CHARS) return fail(400, `text is longer than ${TTS_MAX_CHARS} characters`);
   if (!/^[a-z0-9_.-]{1,64}$/.test(body.model_id)) return fail(400, 'bad model_id');
+  // Only what the cache key is made of (language_code just steers the same words), so that
+  // two requests that would sound different never share a clip.
+  if (Object.keys(body).some(k => !TTS_FIELDS.has(k))) return fail(400, 'only text, model_id and language_code are served here');
 
   // The same words in the same voice are the same clip, whoever asks: read once, kept in R2.
-  const cacheKey = `${route.app}/${voice}/${body.model_id}/${await sha256(`${format}\n${text}`)}.mp3`;
+  const cacheKey = await clipKey(route.app, voice, body.model_id, format, body.text);
   const out = { 'Content-Type': 'audio/mpeg', 'Cache-Control': 'private, max-age=31536000', ...cors };
   const hit = await env.VOICE_CACHE.get(cacheKey);
   if (hit) return new Response(await hit.arrayBuffer(), { status: 200, headers: { ...out, 'X-Source': 'cache' } });
@@ -192,6 +201,107 @@ async function tts({ route, request, url, env, ctx, cors, app, fail, ip }) {
     ]));
   }
   return new Response(audio, { status: 200, headers: { ...out, 'X-Source': 'elevenlabs' } });
+}
+
+const TTS_FIELDS = new Set(['text', 'model_id', 'language_code']);
+
+/** Where a clip lives in R2. A clip uploaded with putClip() lands where the same request would. */
+async function clipKey(app, voice, model, format, text) {
+  return `${app}/${voice}/${model}/${await sha256(`${format}\n${text}`)}.mp3`;
+}
+
+/**
+ * A clip the app already has (read with its own key before the server existed) goes into the
+ * cache, so the next request for those words is a free hit. The text comes URI-encoded in
+ * X-Clip-Text. A clip that is already there is kept: uploads fill gaps, they never replace.
+ */
+async function putClip(voice, { route, request, url, env, cors, fail, ip }) {
+  const model = url.searchParams.get('model_id') || '';
+  const format = url.searchParams.get('output_format') || 'mp3_44100_128';
+  if (!/^[a-z0-9_.-]{1,64}$/.test(model)) return fail(400, 'bad model_id');
+  if (!/^mp3_\d+_\d+$/.test(format)) return fail(400, 'only mp3 output formats are served here');
+  let text;
+  try { text = decodeURIComponent(request.headers.get('X-Clip-Text') || ''); } catch { text = ''; }
+  if (!text || text.length > TTS_MAX_CHARS) return fail(400, 'X-Clip-Text must carry the text the clip reads');
+
+  const key = await clipKey(route.app, voice, model, format, text);
+  if (await env.VOICE_CACHE.head(key)) return stored(cors, false);
+  const bytes = await readUpload(request, UPLOAD_MAX_BYTES.clip, fail);
+  if (bytes instanceof Response) return bytes;
+  if (!isMp3(bytes)) return fail(415, 'not an mp3');
+  const stop = await uploadGate(env, route.app, bytes.byteLength, ip);
+  if (stop) return fail(429, stop);
+  await env.VOICE_CACHE.put(key, bytes, { httpMetadata: { contentType: 'audio/mpeg' }, customMetadata: { text: text.slice(0, 500), uploaded: '1' } });
+  await addUploaded(env, route.app, bytes.byteLength);
+  return stored(cors, true);
+}
+
+// ---------- The app's own files ----------
+
+const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
+
+/** GET or PUT /files/<app>/<kind>/<id>: a cover, say. A new PUT replaces the old file. */
+async function files({ route, request, env, cors, app, fail, ip }) {
+  const m = /^\/([a-z]{1,20})\/([A-Za-z0-9_-]{1,80})$/.exec(route.rest);
+  if (!m || !(app.files || []).includes(m[1])) return fail(404, 'not found');
+  const key = `${route.app}/files/${m[1]}/${m[2]}`;
+
+  if (request.method === 'GET') {
+    const obj = await env.VOICE_CACHE.get(key);
+    if (!obj) return fail(404, 'not found');
+    return new Response(obj.body, { status: 200, headers: { 'Content-Type': obj.httpMetadata?.contentType || 'application/octet-stream', 'Cache-Control': 'no-cache', ...cors } });
+  }
+  if (request.method !== 'PUT') return fail(404, 'not found');
+  const type = (request.headers.get('Content-Type') || '').split(';')[0].trim();
+  if (!IMAGE_TYPES.includes(type)) return fail(415, `only ${IMAGE_TYPES.join(', ')}`);
+  const bytes = await readUpload(request, UPLOAD_MAX_BYTES.file, fail);
+  if (bytes instanceof Response) return bytes;
+  if (imageType(bytes) !== type) return fail(415, 'the bytes are not the image the Content-Type says');
+  const stop = await uploadGate(env, route.app, bytes.byteLength, ip);
+  if (stop) return fail(429, stop);
+  await env.VOICE_CACHE.put(key, bytes, { httpMetadata: { contentType: type } });
+  await addUploaded(env, route.app, bytes.byteLength);
+  return stored(cors, true);
+}
+
+const stored = (cors, written) => new Response(JSON.stringify({ stored: written }), { status: written ? 201 : 200, headers: { 'Content-Type': 'application/json', ...cors } });
+
+async function readUpload(request, max, fail) {
+  if (Number(request.headers.get('Content-Length') || 0) > max) return fail(413, 'file too large');
+  const bytes = new Uint8Array(await request.arrayBuffer());
+  if (bytes.byteLength > max) return fail(413, 'file too large');
+  if (!bytes.byteLength) return fail(400, 'empty file');
+  return bytes;
+}
+
+function isMp3(b) {
+  return (b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33) || (b[0] === 0xff && (b[1] & 0xe0) === 0xe0);
+}
+
+function imageType(b) {
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png';
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  if (String.fromCharCode(...b.slice(0, 4)) === 'RIFF' && String.fromCharCode(...b.slice(8, 12)) === 'WEBP') return 'image/webp';
+  return null;
+}
+
+const uploadKey = app => `_meta/upload/${app}/${new Date().toISOString().slice(0, 10)}`;
+
+/** Bytes the app has uploaded today (UTC). */
+export async function uploadedToday(env, app) {
+  const obj = await env.VOICE_CACHE.get(uploadKey(app));
+  return obj ? Number(await obj.text()) || 0 : 0;
+}
+
+async function addUploaded(env, app, n) {
+  await env.VOICE_CACHE.put(uploadKey(app), String((await uploadedToday(env, app)) + n));
+}
+
+/** Why an upload must wait, or null: the per-IP rate limit, then the app's daily upload cap. */
+async function uploadGate(env, app, n, ip) {
+  if (env.UPLOAD_LIMIT && !(await env.UPLOAD_LIMIT.limit({ key: ip })).success) return 'slow down';
+  if ((await uploadedToday(env, app)) + n > UPLOAD_DAILY_BYTES) return 'the daily upload allowance for this app is used up';
+  return null;
 }
 
 // ---------- Gemini (images) ----------

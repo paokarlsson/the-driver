@@ -13,6 +13,7 @@ export const APPS = {
     maxTokens: 16000,
     dailyUsd: 2,
     imageModels: [],
+    files: [],
   },
   italiano: {
     models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'],
@@ -26,6 +27,8 @@ export const APPS = {
       'gemini-3.1-flash-image',
       'gemini-2.5-flash-image',
     ],
+    // What it may store with PUT /files/italiano/<kind>/<id>: one cover per book.
+    files: ['covers'],
   },
 };
 
@@ -45,3 +48,7 @@ export const IMAGE_USD = 0.15;
 
 // The longest text one speech request may carry.
 export const TTS_MAX_CHARS = 5000;
+
+// Uploads: the largest single file, and how much one app may upload per day (UTC).
+export const UPLOAD_MAX_BYTES = { clip: 4 * 1024 * 1024, file: 6 * 1024 * 1024 };
+export const UPLOAD_DAILY_BYTES = 300 * 1024 * 1024;
